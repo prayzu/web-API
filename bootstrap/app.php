@@ -27,9 +27,13 @@ return Application::configure(basePath: dirname(__DIR__))
         
         $middleware->api(append: [
             \Illuminate\Routing\Middleware\SubstituteBindings::class,
-            \Illuminate\Routing\Middleware\ThrottleRequests::class.':api',
+            \Illuminate\Routing\Middleware\ThrottleRequests::class.':api', // ✅ AKTIFKAN KEMBALI
         ]);
     })
     ->withExceptions(function (Exceptions $exceptions) {
         //
-    })->create();
+    })
+    ->withProviders([
+        App\Providers\RateLimitServiceProvider::class,
+    ])
+    ->create();
