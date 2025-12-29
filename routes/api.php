@@ -14,6 +14,9 @@ use App\Http\Controllers\API\KaryawanController;
 use App\Http\Controllers\API\OperasionalController;
 use App\Http\Controllers\API\OngkirController;
 use App\Http\Controllers\API\NotifikasiController;
+use App\Http\Controllers\API\LogAktivitasController; // TAMBAHKAN INI
+use App\Http\Controllers\API\BackupController;       // TAMBAHKAN INI
+use App\Http\Controllers\API\DashboardController;
 
 // ==================== TEST API ====================
 Route::get('/test', function () {
@@ -37,13 +40,14 @@ Route::get('/ongkir/calculate', [OngkirController::class, 'calculate']);
 Route::get('/tracking/{no_resi}', [PengirimanController::class, 'trackingPublic']);
 
 // ==================== AUTH ====================
-Route::post('/login', [AuthController::class, 'login']);
-Route::post('/logout', [AuthController::class, 'logout'])->middleware('auth:sanctum');
+Route::post('/login', [AuthController::class, 'login']); // akan handle karyawan & admin
+Route::post('/logout', [AuthController::class, 'logout']);
 
-// Customer auth
+// Customer auth (GUARD TERTENTU)
 Route::post('/customer/register', [CustomerAuthController::class, 'register']);
 Route::post('/customer/login', [CustomerAuthController::class, 'login']);
-Route::post('/customer/logout', [CustomerAuthController::class, 'logout'])->middleware('auth:sanctum');
+Route::post('/customer/logout', [CustomerAuthController::class, 'logout'])
+    ->middleware('auth:customer');
 
 // ==================== CUSTOMER ROUTES (Protected) ====================
 Route::middleware(['auth:sanctum', 'customer.check'])->group(function () {

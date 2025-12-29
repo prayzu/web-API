@@ -2,10 +2,13 @@
 
 namespace App\Models;
 
+use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 
 class DetailPesananOnline extends Model
 {
+    use HasFactory;
+
     protected $table = 'detail_pesanan_online';
     protected $primaryKey = 'id_detail';
 
@@ -16,6 +19,12 @@ class DetailPesananOnline extends Model
         'harga_satuan',
         'subtotal',
         'laba'
+    ];
+
+    protected $casts = [
+        'harga_satuan' => 'decimal:2',
+        'subtotal' => 'decimal:2',
+        'laba' => 'decimal:2'
     ];
 
     public function pesanan()

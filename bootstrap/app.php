@@ -11,9 +11,25 @@ return Application::configure(basePath: dirname(__DIR__))
         commands: __DIR__.'/../routes/console.php',
         health: '/up',
     )
-    ->withMiddleware(function (Middleware $middleware): void {
-        //
+    ->withMiddleware(function (Middleware $middleware) {
+        // Register route middleware (alias)
+        $middleware->alias([
+            'customer.check' => \App\Http\Middleware\CheckCustomer::class,
+            'karyawan.check' => \App\Http\Middleware\CheckKaryawan::class,
+            'admin.check' => \App\Http\Middleware\CheckAdmin::class,
+            'jam.operasional' => \App\Http\Middleware\JamOperasional::class,
+        ]);
+
+        // Tambahkan middleware untuk Sanctum
+        $middleware->api(prepend: [
+            \Laravel\Sanctum\Http\Middleware\EnsureFrontendRequestsAreStateful::class,
+        ]);
+        
+        $middleware->api(append: [
+            \Illuminate\Routing\Middleware\SubstituteBindings::class,
+            \Illuminate\Routing\Middleware\ThrottleRequests::class.':api',
+        ]);
     })
-    ->withExceptions(function (Exceptions $exceptions): void {
+    ->withExceptions(function (Exceptions $exceptions) {
         //
     })->create();

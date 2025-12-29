@@ -5,9 +5,9 @@ namespace App\Http\Controllers\API;
 use App\Http\Controllers\Controller;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Hash;
-use App\Models\Admin;
+use Illuminate\Support\Facades\Auth;
 use App\Models\Karyawan;
-use App\Models\UserCustomer; // Pastikan model ini sudah dibuat
+use App\Models\Admin;
 
 class AuthController extends Controller
 {
@@ -15,55 +15,66 @@ class AuthController extends Controller
     {
         $request->validate([
             'username' => 'required',
-            'password' => 'required',
-            'role' => 'required|in:admin,karyawan,customer' // Validasi nilai role
+            'password' => 'required'
         ]);
 
-        // Cek user berdasarkan role
-        if ($request->role === 'admin') {
-            $user = Admin::where('username', $request->username)->first();
-        } elseif ($request->role === 'karyawan') {
-            $user = Karyawan::where('username', $request->username)->first();
-        } else { // customer
-            // Note: Untuk customer, menggunakan email sebagai username
-            $user = UserCustomer::where('email', $request->username)->first();
-        }
-
-        // Validasi kredensial
-        if (!$user || !Hash::check($request->password, $user->password)) {
+        // Coba login sebagai Karyawan
+        $karyawan = Karyawan::where('username', $request->username)->first();
+        
+        if ($karyawan && Hash::check($request->password, $karyawan->password)) {
+            if ($karyawan->status !== 'aktif') {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'Akun karyawan tidak aktif'
+                ], 403);
+            }
+            
+            // Update last login
+            $karyawan->update(['last_login' => now()]);
+            
+            $token = $karyawan->createToken('karyawan-token')->plainTextToken;
+            
             return response()->json([
-                'success' => false,
-                'message' => 'Username atau password salah'
-            ], 401);
+                'success' => true,
+                'token' => $token,
+                'user' => [
+                    'id' => $karyawan->id_karyawan,
+                    'nama' => $karyawan->nama,
+                    'username' => $karyawan->username,
+                    'role' => $karyawan->role,
+                    'type' => 'karyawan'
+                ]
+            ]);
         }
-
-        // Hapus token lama (1 user = 1 token aktif)
-        if (method_exists($user, 'tokens')) {
-            $user->tokens()->delete();
+        
+        // Coba login sebagai Admin
+        $admin = Admin::where('username', $request->username)->first();
+        
+        if ($admin && Hash::check($request->password, $admin->password)) {
+            // Update last login
+            $admin->update(['last_login' => now()]);
+            
+            $token = $admin->createToken('admin-token')->plainTextToken;
+            
+            return response()->json([
+                'success' => true,
+                'token' => $token,
+                'user' => [
+                    'id' => $admin->id_admin,
+                    'nama' => $admin->nama_lengkap,
+                    'username' => $admin->username,
+                    'role' => 'admin',
+                    'type' => 'admin'
+                ]
+            ]);
         }
-
-        // Buat token baru
-        $token = null;
-        if (method_exists($user, 'createToken')) {
-            $token = $user->createToken('distrozone-token')->plainTextToken;
-        }
-
-        // Siapkan response
-        $response = [
-            'success' => true,
-            'role' => $request->role,
-            'data' => $user
-        ];
-
-        // Tambahkan token jika berhasil dibuat
-        if ($token) {
-            $response['token'] = $token;
-        }
-
-        return response()->json($response);
+        
+        return response()->json([
+            'success' => false,
+            'message' => 'Username atau password salah'
+        ], 401);
     }
-
-    // Optional: Tambahkan logout function
+    
     public function logout(Request $request)
     {
         $request->user()->currentAccessToken()->delete();

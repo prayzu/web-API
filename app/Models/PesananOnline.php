@@ -2,14 +2,20 @@
 
 namespace App\Models;
 
+use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 
 class PesananOnline extends Model
 {
+    use HasFactory;
+
     protected $table = 'pesanan_online';
     protected $primaryKey = 'id_pesanan';
+    public $incrementing = false;
+    protected $keyType = 'string';
 
     protected $fillable = [
+        'id_pesanan',
         'id_customer',
         'status',
         'subtotal_produk',
@@ -20,8 +26,17 @@ class PesananOnline extends Model
         'nama_penerima',
         'no_telepon_penerima',
         'id_karyawan',
+        'verified_at',
         'catatan_customer',
         'catatan_kasir'
+    ];
+
+    protected $casts = [
+        'subtotal_produk' => 'decimal:2',
+        'ongkir' => 'decimal:2',
+        'total_bayar' => 'decimal:2',
+        'tgl_pesanan' => 'datetime',
+        'verified_at' => 'datetime'
     ];
 
     public function customer()
@@ -29,8 +44,28 @@ class PesananOnline extends Model
         return $this->belongsTo(UserCustomer::class, 'id_customer', 'id_customer');
     }
 
-    public function detailPesanan()
+    public function karyawan()
+    {
+        return $this->belongsTo(Karyawan::class, 'id_karyawan', 'id_karyawan');
+    }
+
+    public function detail()
     {
         return $this->hasMany(DetailPesananOnline::class, 'id_pesanan', 'id_pesanan');
+    }
+
+    public function verifikasi()
+    {
+        return $this->hasOne(VerifikasiPembayaran::class, 'id_pesanan', 'id_pesanan');
+    }
+
+    public function resiPengiriman()
+    {
+        return $this->hasOne(ResiPengiriman::class, 'id_pesanan', 'id_pesanan');
+    }
+
+    public function notifikasi()
+    {
+        return $this->hasMany(Notifikasi::class, 'id_pesanan', 'id_pesanan');
     }
 }

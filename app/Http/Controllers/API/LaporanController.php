@@ -1,0 +1,369 @@
+<?php
+
+namespace App\Http\Controllers\API;
+
+use App\Http\Controllers\Controller;
+use Illuminate\Http\Request;
+use App\Models\PenjualanOffline;
+use App\Models\PesananOnline;
+use App\Models\DetailPenjualanOffline;
+use App\Models\DetailPesananOnline;
+use Illuminate\Support\Facades\DB;
+use Carbon\Carbon;
+
+class LaporanController extends Controller
+{
+    // Laporan penjualan umum
+    public function penjualan(Request $request)
+    {
+        $request->validate([
+            'start_date' => 'required|date',
+            'end_date' => 'required|date|after_or_equal:start_date',
+            'tipe' => 'nullable|in:offline,online,all'
+        ]);
+        
+        $startDate = $request->start_date;
+        $endDate = $request->end_date;
+        $tipe = $request->get('tipe', 'all');
+        
+        $laporan = [];
+        
+        // Penjualan Offline
+        if ($tipe === 'all' || $tipe === 'offline') {
+            $offline = PenjualanOffline::with(['karyawan'])
+                ->whereBetween('tgl_transaksi', [$startDate, $endDate])
+                ->get();
+                
+            $totalOffline = $offline->sum('total_harga');
+            $labaOffline = DetailPenjualanOffline::whereIn('id_transaksi', $offline->pluck('id_transaksi'))
+                ->sum('laba');
+            
+            $laporan['offline'] = [
+                'jumlah_transaksi' => $offline->count(),
+                'total_penjualan' => (float) $totalOffline,
+                'total_laba' => (float) $labaOffline,
+                'rata_rata_transaksi' => $offline->count() > 0 ? $totalOffline / $offline->count() : 0,
+                'transaksi' => $offline
+            ];
+        }
+        
+        // Penjualan Online
+        if ($tipe === 'all' || $tipe === 'online') {
+            $online = PesananOnline::with(['customer'])
+                ->where('status', 'completed')
+                ->whereBetween('tgl_pesanan', [$startDate, $endDate])
+                ->get();
+                
+            $totalOnline = $online->sum('total_bayar');
+            $labaOnline = DetailPesananOnline::whereIn('id_pesanan', $online->pluck('id_pesanan'))
+                ->sum('laba');
+            
+            $laporan['online'] = [
+                'jumlah_transaksi' => $online->count(),
+                'total_penjualan' => (float) $totalOnline,
+                'total_laba' => (float) $labaOnline,
+                'rata_rata_transaksi' => $online->count() > 0 ? $totalOnline / $online->count() : 0,
+                'transaksi' => $online
+            ];
+        }
+        
+        // Total semua
+        if ($tipe === 'all') {
+            $totalPenjualan = ($laporan['offline']['total_penjualan'] ?? 0) + ($laporan['online']['total_penjualan'] ?? 0);
+            $totalLaba = ($laporan['offline']['total_laba'] ?? 0) + ($laporan['online']['total_laba'] ?? 0);
+            $totalTransaksi = ($laporan['offline']['jumlah_transaksi'] ?? 0) + ($laporan['online']['jumlah_transaksi'] ?? 0);
+            
+            $laporan['summary'] = [
+                'total_penjualan' => $totalPenjualan,
+                'total_laba' => $totalLaba,
+                'total_transaksi' => $totalTransaksi,
+                'periode' => Carbon::parse($startDate)->format('d/m/Y') . ' - ' . Carbon::parse($endDate)->format('d/m/Y')
+            ];
+        }
+        
+        return response()->json([
+            'success' => true,
+            'data' => $laporan
+        ]);
+    }
+    
+    // Laporan laba rugi
+    public function labaRugi(Request $request)
+    {
+        $request->validate([
+            'bulan' => 'required|integer|between:1,12',
+            'tahun' => 'required|integer|min:2020'
+        ]);
+        
+        $bulan = $request->bulan;
+        $tahun = $request->tahun;
+        
+        // Pendapatan Offline
+        $pendapatanOffline = PenjualanOffline::whereYear('tgl_transaksi', $tahun)
+            ->whereMonth('tgl_transaksi', $bulan)
+            ->sum('total_harga');
+            
+        $labaOffline = DetailPenjualanOffline::whereIn('id_transaksi', function($query) use ($tahun, $bulan) {
+                $query->select('id_transaksi')
+                    ->from('penjualan_offline')
+                    ->whereYear('tgl_transaksi', $tahun)
+                    ->whereMonth('tgl_transaksi', $bulan);
+            })
+            ->sum('laba');
+        
+        // Pendapatan Online
+        $pendapatanOnline = PesananOnline::where('status', 'completed')
+            ->whereYear('tgl_pesanan', $tahun)
+            ->whereMonth('tgl_pesanan', $bulan)
+            ->sum('total_bayar');
+            
+        $labaOnline = DetailPesananOnline::whereIn('id_pesanan', function($query) use ($tahun, $bulan) {
+                $query->select('id_pesanan')
+                    ->from('pesanan_online')
+                    ->where('status', 'completed')
+                    ->whereYear('tgl_pesanan', $tahun)
+                    ->whereMonth('tgl_pesanan', $bulan);
+            })
+            ->sum('laba');
+        
+        $totalPendapatan = $pendapatanOffline + $pendapatanOnline;
+        $totalLabaKotor = $labaOffline + $labaOnline;
+        
+        // Biaya operasional (dummy - bisa dikembangkan)
+        $biayaOperasional = [
+            'gaji_karyawan' => 15000000,
+            'sewa_tempat' => 5000000,
+            'listrik_air' => 1000000,
+            'internet' => 500000,
+            'lain_lain' => 1000000
+        ];
+        
+        $totalBiaya = array_sum($biayaOperasional);
+        $labaBersih = $totalLabaKotor - $totalBiaya;
+        
+        $laporan = [
+            'periode' => Carbon::create($tahun, $bulan, 1)->format('F Y'),
+            'pendapatan' => [
+                'offline' => (float) $pendapatanOffline,
+                'online' => (float) $pendapatanOnline,
+                'total' => (float) $totalPendapatan
+            ],
+            'laba_kotor' => [
+                'offline' => (float) $labaOffline,
+                'online' => (float) $labaOnline,
+                'total' => (float) $totalLabaKotor
+            ],
+            'biaya_operasional' => $biayaOperasional,
+            'total_biaya' => (float) $totalBiaya,
+            'laba_bersih' => (float) $labaBersih,
+            'margin_laba' => $totalPendapatan > 0 ? ($labaBersih / $totalPendapatan) * 100 : 0
+        ];
+        
+        return response()->json([
+            'success' => true,
+            'data' => $laporan
+        ]);
+    }
+    
+    // Laporan harian
+    public function harian($tanggal)
+    {
+        $date = Carbon::parse($tanggal);
+        
+        // Offline
+        $offline = PenjualanOffline::with(['karyawan'])
+            ->whereDate('tgl_transaksi', $date)
+            ->get();
+            
+        $totalOffline = $offline->sum('total_harga');
+        $labaOffline = DetailPenjualanOffline::whereIn('id_transaksi', $offline->pluck('id_transaksi'))
+            ->sum('laba');
+        
+        // Online
+        $online = PesananOnline::with(['customer'])
+            ->where('status', 'completed')
+            ->whereDate('tgl_pesanan', $date)
+            ->get();
+            
+        $totalOnline = $online->sum('total_bayar');
+        $labaOnline = DetailPesananOnline::whereIn('id_pesanan', $online->pluck('id_pesanan'))
+            ->sum('laba');
+        
+        $laporan = [
+            'tanggal' => $date->format('d/m/Y'),
+            'offline' => [
+                'jumlah_transaksi' => $offline->count(),
+                'total_penjualan' => (float) $totalOffline,
+                'total_laba' => (float) $labaOffline,
+                'transaksi' => $offline
+            ],
+            'online' => [
+                'jumlah_transaksi' => $online->count(),
+                'total_penjualan' => (float) $totalOnline,
+                'total_laba' => (float) $labaOnline,
+                'transaksi' => $online
+            ],
+            'summary' => [
+                'total_transaksi' => $offline->count() + $online->count(),
+                'total_penjualan' => $totalOffline + $totalOnline,
+                'total_laba' => $labaOffline + $labaOnline
+            ]
+        ];
+        
+        return response()->json([
+            'success' => true,
+            'data' => $laporan
+        ]);
+    }
+    
+    // Laporan bulanan
+    public function bulanan($bulan, $tahun)
+    {
+        // Data per hari dalam bulan
+        $daysInMonth = Carbon::create($tahun, $bulan, 1)->daysInMonth;
+        $dataHarian = [];
+        
+        for ($day = 1; $day <= $daysInMonth; $day++) {
+            $date = Carbon::create($tahun, $bulan, $day);
+            
+            // Offline
+            $offline = PenjualanOffline::whereDate('tgl_transaksi', $date)->get();
+            $totalOffline = $offline->sum('total_harga');
+            
+            // Online
+            $online = PesananOnline::where('status', 'completed')
+                ->whereDate('tgl_pesanan', $date)
+                ->get();
+            $totalOnline = $online->sum('total_bayar');
+            
+            $dataHarian[] = [
+                'tanggal' => $date->format('d/m/Y'),
+                'offline_transaksi' => $offline->count(),
+                'offline_total' => (float) $totalOffline,
+                'online_transaksi' => $online->count(),
+                'online_total' => (float) $totalOnline,
+                'total_harian' => (float) ($totalOffline + $totalOnline)
+            ];
+        }
+        
+        // Summary bulanan
+        $totalOfflineBulanan = PenjualanOffline::whereYear('tgl_transaksi', $tahun)
+            ->whereMonth('tgl_transaksi', $bulan)
+            ->sum('total_harga');
+            
+        $totalOnlineBulanan = PesananOnline::where('status', 'completed')
+            ->whereYear('tgl_pesanan', $tahun)
+            ->whereMonth('tgl_pesanan', $bulan)
+            ->sum('total_bayar');
+        
+        $laporan = [
+            'periode' => Carbon::create($tahun, $bulan, 1)->format('F Y'),
+            'data_harian' => $dataHarian,
+            'summary' => [
+                'offline_total' => (float) $totalOfflineBulanan,
+                'online_total' => (float) $totalOnlineBulanan,
+                'grand_total' => (float) ($totalOfflineBulanan + $totalOnlineBulanan)
+            ]
+        ];
+        
+        return response()->json([
+            'success' => true,
+            'data' => $laporan
+        ]);
+    }
+    
+    // Laporan tahunan
+    public function tahunan($tahun)
+    {
+        $dataBulanan = [];
+        
+        for ($month = 1; $month <= 12; $month++) {
+            // Offline
+            $offline = PenjualanOffline::whereYear('tgl_transaksi', $tahun)
+                ->whereMonth('tgl_transaksi', $month)
+                ->get();
+            $totalOffline = $offline->sum('total_harga');
+            
+            // Online
+            $online = PesananOnline::where('status', 'completed')
+                ->whereYear('tgl_pesanan', $tahun)
+                ->whereMonth('tgl_pesanan', $month)
+                ->get();
+            $totalOnline = $online->sum('total_bayar');
+            
+            $dataBulanan[] = [
+                'bulan' => Carbon::create($tahun, $month, 1)->format('F'),
+                'offline_total' => (float) $totalOffline,
+                'online_total' => (float) $totalOnline,
+                'total_bulanan' => (float) ($totalOffline + $totalOnline)
+            ];
+        }
+        
+        // Summary tahunan
+        $totalOfflineTahunan = PenjualanOffline::whereYear('tgl_transaksi', $tahun)
+            ->sum('total_harga');
+            
+        $totalOnlineTahunan = PesananOnline::where('status', 'completed')
+            ->whereYear('tgl_pesanan', $tahun)
+            ->sum('total_bayar');
+        
+        $laporan = [
+            'tahun' => $tahun,
+            'data_bulanan' => $dataBulanan,
+            'summary' => [
+                'offline_total' => (float) $totalOfflineTahunan,
+                'online_total' => (float) $totalOnlineTahunan,
+                'grand_total' => (float) ($totalOfflineTahunan + $totalOnlineTahunan)
+            ]
+        ];
+        
+        return response()->json([
+            'success' => true,
+            'data' => $laporan
+        ]);
+    }
+    
+    // Laporan by kasir
+    public function byKasir($id_karyawan)
+    {
+        $transaksi = PenjualanOffline::with(['detail.kaos'])
+            ->where('id_karyawan', $id_karyawan)
+            ->orderBy('tgl_transaksi', 'desc')
+            ->get();
+        
+        $totalPenjualan = $transaksi->sum('total_harga');
+        $totalLaba = DetailPenjualanOffline::whereIn('id_transaksi', $transaksi->pluck('id_transaksi'))
+            ->sum('laba');
+        
+        return response()->json([
+            'success' => true,
+            'id_karyawan' => $id_karyawan,
+            'jumlah_transaksi' => $transaksi->count(),
+            'total_penjualan' => (float) $totalPenjualan,
+            'total_laba' => (float) $totalLaba,
+            'data' => $transaksi
+        ]);
+    }
+    
+    // Export PDF (placeholder)
+    public function exportPdf(Request $request)
+    {
+        // Implementasi menggunakan DomPDF atau similar
+        return response()->json([
+            'success' => true,
+            'message' => 'Fitur export PDF akan segera tersedia',
+            'url' => '#'
+        ]);
+    }
+    
+    // Export Excel (placeholder)
+    public function exportExcel(Request $request)
+    {
+        // Implementasi menggunakan Maatwebsite/Excel atau similar
+        return response()->json([
+            'success' => true,
+            'message' => 'Fitur export Excel akan segera tersedia',
+            'url' => '#'
+        ]);
+    }
+}

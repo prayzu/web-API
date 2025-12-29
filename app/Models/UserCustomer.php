@@ -5,12 +5,11 @@ namespace App\Models;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Foundation\Auth\User as Authenticatable;
-use Illuminate\Notifications\Notifiable;
 use Laravel\Sanctum\HasApiTokens;
 
 class UserCustomer extends Authenticatable
 {
-    use HasApiTokens, HasFactory, Notifiable;
+    use HasFactory, HasApiTokens;
 
     protected $table = 'user_customer';
     protected $primaryKey = 'id_customer';
@@ -26,14 +25,31 @@ class UserCustomer extends Authenticatable
         'alamat_lengkap',
         'kota',
         'provinsi',
-        'status'
+        'status',
+        'last_login'
     ];
 
     protected $hidden = [
-        'password'
+        'password',
     ];
 
     protected $casts = [
-        'email_verified_at' => 'datetime',
+        'registered_at' => 'datetime',
+        'last_login' => 'datetime'
     ];
+
+    public function pesananOnline()
+    {
+        return $this->hasMany(PesananOnline::class, 'id_customer', 'id_customer');
+    }
+
+    public function notifikasi()
+    {
+        return $this->hasMany(Notifikasi::class, 'id_customer', 'id_customer');
+    }
+
+    public function isActive()
+    {
+        return $this->status === 'aktif';
+    }
 }
