@@ -12,6 +12,46 @@ use Illuminate\Support\Facades\DB;
 
 class PengirimanController extends Controller
 {
+    /**
+     * Display a listing of the resource.
+     */
+    public function index()
+    {
+        //
+    }
+
+    /**
+     * Store a newly created resource in storage.
+     */
+    public function store(Request $request)
+    {
+        //
+    }
+
+    /**
+     * Display the specified resource.
+     */
+    public function show(string $id)
+    {
+        //
+    }
+
+    /**
+     * Update the specified resource in storage.
+     */
+    public function update(Request $request, string $id)
+    {
+        //
+    }
+
+    /**
+     * Remove the specified resource in storage.
+     */
+    public function destroy(string $id)
+    {
+        //
+    }
+
     // Admin/Kasir: Input resi pengiriman
     public function storeResi(Request $request, $id_pesanan)
     {
@@ -97,7 +137,7 @@ class PengirimanController extends Controller
             ], 500);
         }
     }
-    
+
     // Admin/Kasir: Update status pengiriman
     public function updateStatus(Request $request, $id_resi)
     {
@@ -224,34 +264,48 @@ class PengirimanController extends Controller
         ]);
     }
     
-    // Public tracking
+    // Public tracking - Versi yang sudah disempurnakan
     public function trackingPublic($no_resi)
     {
-        $resi = ResiPengiriman::with(['pesanan.customer'])
-            ->where('no_resi', $no_resi)
-            ->first();
+        try {
+            // Cari resi
+            $resi = ResiPengiriman::with(['pesanan', 'pesanan.customer'])
+                ->where('no_resi', $no_resi)
+                ->first();
             
-        if (!$resi) {
+            if (!$resi) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'No resi tidak ditemukan'
+                ], 404);
+            }
+            
+            // Hanya tampilkan informasi publik
+            $trackingInfo = [
+                'no_resi' => $resi->no_resi,
+                'ekspedisi' => $resi->ekspedisi,
+                'status_kirim' => $resi->status_kirim,
+                'tgl_kirim' => $resi->tgl_kirim,
+                'tgl_terima' => $resi->tgl_terima,
+                'pesanan' => [
+                    'id_pesanan' => $resi->pesanan->id_pesanan,
+                    'nama_penerima' => $resi->pesanan->nama_penerima,
+                    'alamat_pengiriman' => $resi->pesanan->alamat_pengiriman,
+                    'wilayah_pengiriman' => $resi->pesanan->wilayah_pengiriman
+                ]
+            ];
+            
+            return response()->json([
+                'success' => true,
+                'data' => $trackingInfo
+            ]);
+            
+        } catch (\Exception $e) {
             return response()->json([
                 'success' => false,
-                'message' => 'No resi tidak ditemukan'
-            ], 404);
+                'message' => 'Terjadi kesalahan server',
+                'error' => $e->getMessage()
+            ], 500);
         }
-        
-        // Hanya tampilkan informasi publik
-        $trackingInfo = [
-            'no_resi' => $resi->no_resi,
-            'ekspedisi' => $resi->ekspedisi,
-            'status_kirim' => $resi->status_kirim,
-            'tgl_kirim' => $resi->tgl_kirim,
-            'tgl_terima' => $resi->tgl_terima,
-            'nama_penerima' => $resi->pesanan->nama_penerima,
-            'wilayah_pengiriman' => $resi->pesanan->wilayah_pengiriman
-        ];
-        
-        return response()->json([
-            'success' => true,
-            'data' => $trackingInfo
-        ]);
     }
 }

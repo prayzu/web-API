@@ -8,6 +8,7 @@ use App\Models\Kaos;
 use App\Models\Stok;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\Validator;
+use Illuminate\Support\Facades\DB;
 
 class ProdukController extends Controller
 {
@@ -67,11 +68,29 @@ class ProdukController extends Controller
             $query->where('merek_kaos', 'like', '%' . $request->merek . '%');
         }
         
-        $produk = $query->orderBy('merek_kaos')->get();
+        // Search functionality for customer
+        if ($request->has('search')) {
+            $search = $request->search;
+            $query->where(function($q) use ($search) {
+                $q->where('merek_kaos', 'like', "%$search%")
+                  ->orWhere('warna_kaos', 'like', "%$search%")
+                  ->orWhere('deskripsi', 'like', "%$search%");
+            });
+        }
+        
+        // Pagination untuk customer
+        $perPage = $request->get('per_page', 12);
+        $produk = $query->orderBy('merek_kaos')->paginate($perPage);
         
         return response()->json([
             'success' => true,
-            'data' => $produk
+            'data' => $produk->items(),
+            'meta' => [
+                'current_page' => $produk->currentPage(),
+                'per_page' => $produk->perPage(),
+                'total' => $produk->total(),
+                'total_pages' => $produk->lastPage()
+            ]
         ]);
     }
     
@@ -98,7 +117,8 @@ class ProdukController extends Controller
                 $q->where('merek_kaos', 'like', "%$search%")
                   ->orWhere('id_kaos', 'like', "%$search%")
                   ->orWhere('warna_kaos', 'like', "%$search%")
-                  ->orWhere('size', 'like', "%$search%");
+                  ->orWhere('size', 'like', "%$search%")
+                  ->orWhere('deskripsi', 'like', "%$search%");
             });
         }
         
@@ -115,12 +135,44 @@ class ProdukController extends Controller
             $query->where('size', $request->size);
         }
         
-        $produk = $query->orderBy('created_at', 'desc')->get();
+        // Filter by stock status
+        if ($request->has('stok_status')) {
+            if ($request->stok_status === 'habis') {
+                $query->whereHas('stok', function($q) {
+                    $q->where('qty_tersedia', '<=', 0);
+                });
+            } elseif ($request->stok_status === 'rendah') {
+                $query->whereHas('stok', function($q) {
+                    $q->where('qty_tersedia', '>', 0)
+                      ->whereColumn('qty_tersedia', '<=', 'min_stok');
+                });
+            } elseif ($request->stok_status === 'tersedia') {
+                $query->whereHas('stok', function($q) {
+                    $q->where('qty_tersedia', '>', 0);
+                });
+            }
+        }
+        
+        // Sorting
+        $sortBy = $request->get('sort_by', 'created_at');
+        $sortOrder = $request->get('sort_order', 'desc');
+        $query->orderBy($sortBy, $sortOrder);
+        
+        // Pagination
+        $perPage = $request->get('per_page', 20);
+        $produk = $query->paginate($perPage);
         
         return response()->json([
             'success' => true,
             'message' => 'Data produk berhasil diambil',
-            'data' => $produk
+            'data' => $produk->items(),
+            'meta' => [
+                'current_page' => $produk->currentPage(),
+                'per_page' => $produk->perPage(),
+                'total' => $produk->total(),
+                'total_pages' => $produk->lastPage(),
+                'filters' => $request->all()
+            ]
         ]);
     }
     
@@ -143,6 +195,14 @@ class ProdukController extends Controller
     
     public function store(Request $request)
     {
+        // Hanya admin yang bisa menambahkan produk baru
+        if (!$this->isAdmin($request)) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Hanya admin yang dapat menambahkan produk baru.'
+            ], 403);
+        }
+        
         $validator = Validator::make($request->all(), [
             'merek_kaos' => 'required|string|max:50',
             'type_kaos' => 'required|in:panjang,pendek',
@@ -151,7 +211,8 @@ class ProdukController extends Controller
             'harga_jual' => 'required|numeric|min:0',
             'harga_pokok' => 'required|numeric|min:0',
             'deskripsi' => 'nullable|string',
-            'status' => 'sometimes|in:aktif,nonaktif'
+            'status' => 'sometimes|in:aktif,nonaktif',
+            'initial_stock' => 'sometimes|integer|min:0'
         ]);
         
         if ($validator->fails()) {
@@ -163,6 +224,8 @@ class ProdukController extends Controller
         }
         
         try {
+            DB::beginTransaction();
+            
             // ID akan auto generate dari trigger database
             $produk = Kaos::create([
                 'merek_kaos' => $request->merek_kaos,
@@ -178,10 +241,12 @@ class ProdukController extends Controller
             // Buat stok awal
             Stok::create([
                 'id_kaos' => $produk->id_kaos,
-                'qty_tersedia' => 0,
+                'qty_tersedia' => $request->initial_stock ?? 0,
                 'qty_hold' => 0,
                 'min_stok' => 5
             ]);
+            
+            DB::commit();
             
             return response()->json([
                 'success' => true,
@@ -190,6 +255,7 @@ class ProdukController extends Controller
             ], 201);
             
         } catch (\Exception $e) {
+            DB::rollBack();
             return response()->json([
                 'success' => false,
                 'message' => 'Gagal menambahkan produk',
@@ -207,6 +273,14 @@ class ProdukController extends Controller
                 'success' => false,
                 'message' => 'Produk tidak ditemukan'
             ], 404);
+        }
+        
+        // Hanya admin yang bisa mengupdate produk
+        if (!$this->isAdmin($request)) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Hanya admin yang dapat mengupdate produk.'
+            ], 403);
         }
         
         $validator = Validator::make($request->all(), [
@@ -229,7 +303,11 @@ class ProdukController extends Controller
         }
         
         try {
+            DB::beginTransaction();
+            
             $produk->update($request->all());
+            
+            DB::commit();
             
             return response()->json([
                 'success' => true,
@@ -238,6 +316,7 @@ class ProdukController extends Controller
             ]);
             
         } catch (\Exception $e) {
+            DB::rollBack();
             return response()->json([
                 'success' => false,
                 'message' => 'Gagal mengupdate produk',
@@ -255,6 +334,14 @@ class ProdukController extends Controller
                 'success' => false,
                 'message' => 'Produk tidak ditemukan'
             ], 404);
+        }
+        
+        // Hanya admin yang bisa menonaktifkan produk
+        if (!$this->isAdmin(request())) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Hanya admin yang dapat menonaktifkan produk.'
+            ], 403);
         }
         
         try {
@@ -277,13 +364,13 @@ class ProdukController extends Controller
     
     // ==================== NEW METHODS FOR JAVA DESKTOP ====================
     
-    /**
-     * GET /kaos/active - Get only active products
-     */
     public function active()
     {
         $produk = Kaos::with('stok')
             ->where('status', 'aktif')
+            ->whereHas('stok', function($query) {
+                $query->where('qty_tersedia', '>', 0);
+            })
             ->orderBy('merek_kaos')
             ->get();
             
@@ -294,9 +381,6 @@ class ProdukController extends Controller
         ]);
     }
     
-    /**
-     * GET /kaos/search?keyword=xxx - Search products
-     */
     public function search(Request $request)
     {
         $validator = Validator::make($request->all(), [
@@ -319,7 +403,8 @@ class ProdukController extends Controller
                       ->orWhere('id_kaos', 'like', "%$keyword%")
                       ->orWhere('warna_kaos', 'like', "%$keyword%")
                       ->orWhere('size', 'like', "%$keyword%")
-                      ->orWhere('type_kaos', 'like', "%$keyword%");
+                      ->orWhere('type_kaos', 'like', "%$keyword%")
+                      ->orWhere('deskripsi', 'like', "%$keyword%");
             })
             ->orderBy('merek_kaos')
             ->get();
@@ -335,9 +420,6 @@ class ProdukController extends Controller
         ]);
     }
     
-    /**
-     * GET /kaos/filter?merek=xxx&type=xxx&size=xxx&status=xxx
-     */
     public function filter(Request $request)
     {
         $query = Kaos::with('stok');
@@ -359,6 +441,15 @@ class ProdukController extends Controller
             $query->where('status', $request->status);
         }
         
+        // Filter harga
+        if ($request->has('min_price')) {
+            $query->where('harga_jual', '>=', $request->min_price);
+        }
+        
+        if ($request->has('max_price')) {
+            $query->where('harga_jual', '<=', $request->max_price);
+        }
+        
         $produk = $query->orderBy('merek_kaos')->get();
         
         return response()->json([
@@ -372,13 +463,11 @@ class ProdukController extends Controller
         ]);
     }
     
-    /**
-     * GET /kaos/merek/{merek} - Get products by brand
-     */
     public function byMerek($merek)
     {
         $produk = Kaos::with('stok')
             ->where('merek_kaos', $merek)
+            ->where('status', 'aktif')
             ->orderBy('size')
             ->get();
             
@@ -389,14 +478,24 @@ class ProdukController extends Controller
         ]);
     }
     
-    /**
-     * GET /kaos/count - Get total product count
-     */
     public function count()
     {
         $total = Kaos::count();
         $active = Kaos::where('status', 'aktif')->count();
         $inactive = Kaos::where('status', 'nonaktif')->count();
+        
+        // Hitung produk dengan stok rendah
+        $lowStock = Kaos::where('status', 'aktif')
+            ->whereHas('stok', function($query) {
+                $query->where('qty_tersedia', '>', 0)
+                      ->whereColumn('qty_tersedia', '<=', 'min_stok');
+            })->count();
+        
+        // Hitung produk habis
+        $outOfStock = Kaos::where('status', 'aktif')
+            ->whereHas('stok', function($query) {
+                $query->where('qty_tersedia', '<=', 0);
+            })->count();
         
         return response()->json([
             'success' => true,
@@ -404,14 +503,13 @@ class ProdukController extends Controller
                 'total' => $total,
                 'active' => $active,
                 'inactive' => $inactive,
+                'low_stock' => $lowStock,
+                'out_of_stock' => $outOfStock,
                 'active_percentage' => $total > 0 ? round(($active / $total) * 100, 2) : 0
             ]
         ]);
     }
     
-    /**
-     * GET /kaos/count/active - Get active product count only
-     */
     public function countActive()
     {
         $count = Kaos::where('status', 'aktif')->count();
@@ -424,9 +522,6 @@ class ProdukController extends Controller
         ]);
     }
     
-    /**
-     * POST /kaos/{id}/upload-foto - Upload product photo
-     */
     public function uploadFoto(Request $request, $id)
     {
         $produk = Kaos::find($id);
@@ -438,8 +533,16 @@ class ProdukController extends Controller
             ], 404);
         }
         
+        // Hanya admin yang bisa upload foto
+        if (!$this->isAdmin($request)) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Hanya admin yang dapat mengupload foto produk.'
+            ], 403);
+        }
+        
         $validator = Validator::make($request->all(), [
-            'foto' => 'required|image|mimes:jpeg,png,jpg,gif|max:2048'
+            'foto' => 'required|image|mimes:jpeg,png,jpg,gif,webp|max:5120' // 5MB max
         ]);
         
         if ($validator->fails()) {
@@ -456,8 +559,12 @@ class ProdukController extends Controller
                 Storage::disk('public')->delete($produk->foto_kaos);
             }
             
+            // Generate nama file unik
+            $extension = $request->file('foto')->getClientOriginalExtension();
+            $fileName = 'kaos_' . $produk->id_kaos . '_' . time() . '.' . $extension;
+            
             // Upload foto baru
-            $fotoPath = $request->file('foto')->store('kaos', 'public');
+            $fotoPath = $request->file('foto')->storeAs('kaos', $fileName, 'public');
             
             // Update path foto di database
             $produk->update(['foto_kaos' => $fotoPath]);
@@ -467,7 +574,8 @@ class ProdukController extends Controller
                 'message' => 'Foto produk berhasil diupload',
                 'data' => [
                     'foto_url' => asset('storage/' . $fotoPath),
-                    'foto_path' => $fotoPath
+                    'foto_path' => $fotoPath,
+                    'file_name' => $fileName
                 ]
             ]);
             
@@ -480,9 +588,6 @@ class ProdukController extends Controller
         }
     }
     
-    /**
-     * PATCH /kaos/{id}/harga - Update price only
-     */
     public function updateHarga(Request $request, $id)
     {
         $produk = Kaos::find($id);
@@ -492,6 +597,14 @@ class ProdukController extends Controller
                 'success' => false,
                 'message' => 'Produk tidak ditemukan'
             ], 404);
+        }
+        
+        // Hanya admin yang bisa update harga
+        if (!$this->isAdmin($request)) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Hanya admin yang dapat mengupdate harga produk.'
+            ], 403);
         }
         
         $validator = Validator::make($request->all(), [
@@ -508,10 +621,14 @@ class ProdukController extends Controller
         }
         
         try {
+            DB::beginTransaction();
+            
             $produk->update([
                 'harga_jual' => $request->harga_jual,
                 'harga_pokok' => $request->harga_pokok
             ]);
+            
+            DB::commit();
             
             // Calculate profit margin
             $laba = $request->harga_jual - $request->harga_pokok;
@@ -530,6 +647,7 @@ class ProdukController extends Controller
             ]);
             
         } catch (\Exception $e) {
+            DB::rollBack();
             return response()->json([
                 'success' => false,
                 'message' => 'Gagal mengupdate harga',
@@ -538,9 +656,6 @@ class ProdukController extends Controller
         }
     }
     
-    /**
-     * PATCH /kaos/{id}/status - Update status only
-     */
     public function updateStatus(Request $request, $id)
     {
         $produk = Kaos::find($id);
@@ -550,6 +665,14 @@ class ProdukController extends Controller
                 'success' => false,
                 'message' => 'Produk tidak ditemukan'
             ], 404);
+        }
+        
+        // Hanya admin yang bisa update status
+        if (!$this->isAdmin($request)) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Hanya admin yang dapat mengupdate status produk.'
+            ], 403);
         }
         
         $validator = Validator::make($request->all(), [
@@ -587,50 +710,217 @@ class ProdukController extends Controller
         }
     }
     
-    /**
-     * GET /kaos/types - Get available product types
-     */
-    public function getTypes()
-    {
-        $types = Kaos::select('type_kaos')
-            ->distinct()
-            ->pluck('type_kaos');
-            
-        return response()->json([
-            'success' => true,
-            'data' => $types
-        ]);
-    }
+    // ==================== HELPER METHODS ====================
     
     /**
-     * GET /kaos/sizes - Get available sizes
+     * Check if current user is admin
      */
-    public function getSizes()
+    private function isAdmin(Request $request)
     {
-        $sizes = Kaos::select('size')
-            ->distinct()
+        return $request->attributes->get('is_admin_user') || 
+               $request->attributes->get('is_admin_role');
+    }
+    
+    // ==================== NEW METHODS FOR ADMIN REPORTS ====================
+    
+    /**
+     * GET /kaos/report/summary - Get product summary for admin
+     */
+    public function reportSummary(Request $request)
+    {
+        // Hanya admin yang bisa akses report
+        if (!$this->isAdmin($request)) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Hanya admin yang dapat mengakses laporan produk.'
+            ], 403);
+        }
+        
+        // Total nilai inventory
+        $inventoryValue = Kaos::where('status', 'aktif')
+            ->join('stok', 'kaos.id_kaos', '=', 'stok.id_kaos')
+            ->selectRaw('SUM(stok.qty_tersedia * kaos.harga_pokok) as total_inventory_value')
+            ->first()
+            ->total_inventory_value ?? 0;
+        
+        // Average profit margin
+        $avgMargin = Kaos::where('status', 'aktif')
+            ->selectRaw('AVG((harga_jual - harga_pokok) / harga_pokok * 100) as avg_margin')
+            ->first()
+            ->avg_margin ?? 0;
+        
+        // Products by brand
+        $byBrand = Kaos::where('status', 'aktif')
+            ->select('merek_kaos', DB::raw('COUNT(*) as total'))
+            ->groupBy('merek_kaos')
+            ->orderBy('total', 'desc')
+            ->get();
+        
+        // Products by type
+        $byType = Kaos::where('status', 'aktif')
+            ->select('type_kaos', DB::raw('COUNT(*) as total'))
+            ->groupBy('type_kaos')
+            ->get();
+        
+        // Products by size
+        $bySize = Kaos::where('status', 'aktif')
+            ->select('size', DB::raw('COUNT(*) as total'))
+            ->groupBy('size')
             ->orderByRaw("FIELD(size, 'XS', 'S', 'M', 'L', 'XL', '2XL', '3XL', '4XL', '5XL')")
-            ->pluck('size');
-            
+            ->get();
+        
         return response()->json([
             'success' => true,
-            'data' => $sizes
+            'message' => 'Laporan summary produk berhasil diambil',
+            'data' => [
+                'inventory_value' => (float) $inventoryValue,
+                'average_margin' => round($avgMargin, 2),
+                'by_brand' => $byBrand,
+                'by_type' => $byType,
+                'by_size' => $bySize,
+                'generated_at' => now()->toDateTimeString()
+            ]
         ]);
     }
     
     /**
-     * GET /kaos/brands - Get available brands
+     * GET /kaos/report/low-stock - Get low stock products
      */
-    public function getBrands()
+    public function reportLowStock(Request $request)
     {
-        $brands = Kaos::select('merek_kaos')
-            ->distinct()
-            ->orderBy('merek_kaos')
-            ->pluck('merek_kaos');
-            
+        // Hanya admin yang bisa akses report
+        if (!$this->isAdmin($request)) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Hanya admin yang dapat mengakses laporan stok rendah.'
+            ], 403);
+        }
+        
+        $lowStockProducts = Kaos::where('status', 'aktif')
+            ->join('stok', 'kaos.id_kaos', '=', 'stok.id_kaos')
+            ->where('stok.qty_tersedia', '>', 0)
+            ->whereColumn('stok.qty_tersedia', '<=', 'stok.min_stok')
+            ->select('kaos.*', 'stok.qty_tersedia', 'stok.min_stok')
+            ->orderBy('stok.qty_tersedia')
+            ->get();
+        
         return response()->json([
             'success' => true,
-            'data' => $brands
+            'message' => 'Laporan stok rendah berhasil diambil',
+            'data' => $lowStockProducts,
+            'meta' => [
+                'total' => $lowStockProducts->count()
+            ]
+        ]);
+    }
+    
+    /**
+     * GET /kaos/report/out-of-stock - Get out of stock products
+     */
+    public function reportOutOfStock(Request $request)
+    {
+        // Hanya admin yang bisa akses report
+        if (!$this->isAdmin($request)) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Hanya admin yang dapat mengakses laporan stok habis.'
+            ], 403);
+        }
+        
+        $outOfStockProducts = Kaos::where('status', 'aktif')
+            ->join('stok', 'kaos.id_kaos', '=', 'stok.id_kaos')
+            ->where('stok.qty_tersedia', '<=', 0)
+            ->select('kaos.*', 'stok.qty_tersedia')
+            ->orderBy('kaos.merek_kaos')
+            ->get();
+        
+        return response()->json([
+            'success' => true,
+            'message' => 'Laporan stok habis berhasil diambil',
+            'data' => $outOfStockProducts,
+            'meta' => [
+                'total' => $outOfStockProducts->count()
+            ]
+        ]);
+    }
+    
+    /**
+     * GET /kaos/export - Export products data
+     */
+    public function export(Request $request)
+    {
+        // Hanya admin yang bisa export
+        if (!$this->isAdmin($request)) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Hanya admin yang dapat mengekspor data produk.'
+            ], 403);
+        }
+        
+        $products = Kaos::with('stok')->get();
+        
+        // Format data untuk export
+        $exportData = $products->map(function($product) {
+            return [
+                'ID' => $product->id_kaos,
+                'Merek' => $product->merek_kaos,
+                'Type' => $product->type_kaos,
+                'Warna' => $product->warna_kaos,
+                'Size' => $product->size,
+                'Harga Jual' => $product->harga_jual,
+                'Harga Pokok' => $product->harga_pokok,
+                'Laba' => $product->harga_jual - $product->harga_pokok,
+                'Margin (%)' => $product->harga_pokok > 0 ? 
+                    round(($product->harga_jual - $product->harga_pokok) / $product->harga_pokok * 100, 2) : 0,
+                'Stok Tersedia' => $product->stok->qty_tersedia ?? 0,
+                'Stok Minimum' => $product->stok->min_stok ?? 5,
+                'Status' => $product->status,
+                'Deskripsi' => $product->deskripsi,
+                'Tanggal Ditambahkan' => $product->created_at->format('Y-m-d H:i:s')
+            ];
+        });
+        
+        return response()->json([
+            'success' => true,
+            'message' => 'Data produk siap diekspor',
+            'data' => $exportData,
+            'meta' => [
+                'total' => $products->count(),
+                'format' => 'JSON',
+                'suggested_filename' => 'produk_distrozone_' . date('Ymd_His') . '.json'
+            ]
+        ]);
+    }
+    
+    /**
+     * GET /kaos/stats/daily - Get daily product statistics
+     */
+    public function dailyStats(Request $request)
+    {
+        // Hanya admin yang bisa akses stats
+        if (!$this->isAdmin($request)) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Hanya admin yang dapat mengakses statistik harian.'
+            ], 403);
+        }
+        
+        $date = $request->get('date', date('Y-m-d'));
+        
+        $stats = [
+            'date' => $date,
+            'new_products_today' => Kaos::whereDate('created_at', $date)->count(),
+            'updated_products_today' => Kaos::whereDate('updated_at', $date)
+                ->where('created_at', '<', $date . ' 00:00:00')
+                ->count(),
+            'active_products' => Kaos::where('status', 'aktif')->count(),
+            'inactive_products' => Kaos::where('status', 'nonaktif')->count(),
+        ];
+        
+        return response()->json([
+            'success' => true,
+            'message' => 'Statistik harian produk berhasil diambil',
+            'data' => $stats
         ]);
     }
 }

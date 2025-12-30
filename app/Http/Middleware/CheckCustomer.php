@@ -5,7 +5,7 @@ namespace App\Http\Middleware;
 use Closure;
 use Illuminate\Http\Request;
 use Symfony\Component\HttpFoundation\Response;
-use Laravel\Sanctum\Sanctum;
+use Illuminate\Support\Facades\Auth;
 
 class CheckCustomer
 {
@@ -14,7 +14,11 @@ class CheckCustomer
      */
     public function handle(Request $request, Closure $next): Response
     {
-        $user = $request->user('customer'); // Specify guard
+        // Method 1: Using Auth::guard('customer')
+        $user = Auth::guard('customer')->user();
+        
+        // Method 2: Using $request->user('customer')
+        // $user = $request->user('customer');
         
         if (!$user) {
             return response()->json([
@@ -31,6 +35,10 @@ class CheckCustomer
                 'error_code' => 'CUSTOMER_INACTIVE'
             ], 403);
         }
+        
+        // Attach customer info to request
+        $request->attributes->set('customer_id', $user->id_customer);
+        $request->attributes->set('customer_name', $user->nama_lengkap);
         
         return $next($request);
     }

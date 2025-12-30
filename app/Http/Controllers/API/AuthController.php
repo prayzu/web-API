@@ -5,21 +5,22 @@ namespace App\Http\Controllers\API;
 use App\Http\Controllers\Controller;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Hash;
-use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Validator;
 use App\Models\Karyawan;
 use App\Models\Admin;
+use App\Models\UserCustomer;
 
 class AuthController extends Controller
 {
     /**
-     * POST /auth/login - Login for Karyawan & Admin
+     * POST /auth/login - Login for Karyawan, Admin & Customer
      */
     public function login(Request $request)
     {
         $validator = Validator::make($request->all(), [
             'username' => 'required|string',
-            'password' => 'required|string'
+            'password' => 'required|string',
+            'user_type' => 'sometimes|string|in:karyawan,admin,customer' // Optional: specify user type
         ]);
 
         if ($validator->fails()) {
@@ -30,71 +31,183 @@ class AuthController extends Controller
             ], 422);
         }
 
-        // Coba login sebagai Karyawan
-        $karyawan = Karyawan::where('username', $request->username)->first();
-        
-        if ($karyawan && Hash::check($request->password, $karyawan->password)) {
-            if ($karyawan->status !== 'aktif') {
+        $username = $request->username;
+        $password = $request->password;
+        $userType = $request->input('user_type');
+
+        // ===== LOGIN UNTUK KARYAWAN =====
+        if (!$userType || $userType === 'karyawan') {
+            $karyawan = Karyawan::where('username', $username)->first();
+            
+            if ($karyawan && Hash::check($password, $karyawan->password)) {
+                if ($karyawan->status !== 'aktif') {
+                    return response()->json([
+                        'success' => false,
+                        'message' => 'Akun karyawan tidak aktif. Silakan hubungi admin.'
+                    ], 403);
+                }
+                
+                // Update last login
+                $karyawan->update(['last_login' => now()]);
+                
+                // Hapus token lama jika ada
+                $karyawan->tokens()->delete();
+                
+                // Create token dengan guard karyawan dan abilities sesuai role
+                $abilities = ['karyawan'];
+                if ($karyawan->role === 'admin') {
+                    $abilities[] = 'admin'; // Karyawan dengan role admin mendapatkan ability admin juga
+                }
+                
+                $token = $karyawan->createToken(
+                    'karyawan-token-' . $karyawan->id_karyawan,
+                    $abilities,
+                    null, // expires_at
+                    'karyawan' // guard name
+                )->plainTextToken;
+                
                 return response()->json([
-                    'success' => false,
-                    'message' => 'Akun karyawan tidak aktif. Silakan hubungi admin.'
-                ], 403);
+                    'success' => true,
+                    'message' => 'Login karyawan berhasil',
+                    'token' => $token,
+                    'token_type' => 'Bearer',
+                    'expires_in' => config('sanctum.expiration', 525600),
+                    'user' => [
+                        'id' => $karyawan->id_karyawan,
+                        'nama' => $karyawan->nama,
+                        'username' => $karyawan->username,
+                        'alamat' => $karyawan->alamat,
+                        'no_telepon' => $karyawan->no_telepon,
+                        'nik' => $karyawan->nik,
+                        'foto_karyawan' => $karyawan->foto_karyawan,
+                        'role' => $karyawan->role,
+                        'status' => $karyawan->status,
+                        'type' => 'karyawan',
+                        'last_login' => $karyawan->last_login,
+                        'created_at' => $karyawan->created_at
+                    ]
+                ]);
             }
             
-            // Update last login
-            $karyawan->update(['last_login' => now()]);
-            
-            // Create token
-            $token = $karyawan->createToken('karyawan-token', ['karyawan'])->plainTextToken;
-            
-            return response()->json([
-                'success' => true,
-                'message' => 'Login berhasil',
-                'token' => $token,
-                'token_type' => 'Bearer',
-                'expires_in' => config('sanctum.expiration', 525600), // dalam menit
-                'user' => [
-                    'id' => $karyawan->id_karyawan,
-                    'nama' => $karyawan->nama,
-                    'username' => $karyawan->username,
-                    'role' => $karyawan->role,
-                    'status' => $karyawan->status,
-                    'type' => 'karyawan',
-                    'last_login' => $karyawan->last_login,
-                    'created_at' => $karyawan->created_at
-                ]
-            ]);
+            // Jika user_type adalah karyawan dan tidak ditemukan, langsung return error
+            if ($userType === 'karyawan') {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'Username atau password salah untuk karyawan'
+                ], 401);
+            }
         }
-        
-        // Coba login sebagai Admin
-        $admin = Admin::where('username', $request->username)->first();
-        
-        if ($admin && Hash::check($request->password, $admin->password)) {
-            // Update last login
-            $admin->update(['last_login' => now()]);
+
+        // ===== LOGIN UNTUK ADMIN (MODEL ADMIN, bukan karyawan dengan role admin) =====
+        if (!$userType || $userType === 'admin') {
+            $admin = Admin::where('username', $username)->first();
             
-            // Create token
-            $token = $admin->createToken('admin-token', ['admin'])->plainTextToken;
+            if ($admin && Hash::check($password, $admin->password)) {
+                // Update last login
+                $admin->update(['last_login' => now()]);
+                
+                // Hapus token lama jika ada
+                $admin->tokens()->delete();
+                
+                // Create token dengan guard admin
+                $token = $admin->createToken(
+                    'admin-token-' . $admin->id_admin,
+                    ['admin'], // Admin model always has admin ability
+                    null, // expires_at
+                    'admin' // guard name
+                )->plainTextToken;
+                
+                return response()->json([
+                    'success' => true,
+                    'message' => 'Login admin berhasil',
+                    'token' => $token,
+                    'token_type' => 'Bearer',
+                    'expires_in' => config('sanctum.expiration', 525600),
+                    'user' => [
+                        'id' => $admin->id_admin,
+                        'nama' => $admin->nama_lengkap,
+                        'username' => $admin->username,
+                        'email' => $admin->email,
+                        'no_telepon' => $admin->no_telepon,
+                        'role' => 'admin',
+                        'type' => 'admin',
+                        'last_login' => $admin->last_login,
+                        'created_at' => $admin->created_at
+                    ]
+                ]);
+            }
             
-            return response()->json([
-                'success' => true,
-                'message' => 'Login berhasil',
-                'token' => $token,
-                'token_type' => 'Bearer',
-                'expires_in' => config('sanctum.expiration', 525600),
-                'user' => [
-                    'id' => $admin->id_admin,
-                    'nama' => $admin->nama_lengkap,
-                    'username' => $admin->username,
-                    'email' => $admin->email,
-                    'role' => 'admin',
-                    'type' => 'admin',
-                    'last_login' => $admin->last_login,
-                    'created_at' => $admin->created_at
-                ]
-            ]);
+            // Jika user_type adalah admin dan tidak ditemukan, langsung return error
+            if ($userType === 'admin') {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'Username atau password salah untuk admin'
+                ], 401);
+            }
         }
-        
+
+        // ===== LOGIN UNTUK CUSTOMER =====
+        if (!$userType || $userType === 'customer') {
+            $customer = UserCustomer::where('username', $username)->first();
+            
+            if ($customer && Hash::check($password, $customer->password)) {
+                if ($customer->status !== 'aktif') {
+                    return response()->json([
+                        'success' => false,
+                        'message' => 'Akun customer tidak aktif. Silakan hubungi admin.'
+                    ], 403);
+                }
+                
+                // Update last login
+                $customer->update(['last_login' => now()]);
+                
+                // Hapus token lama jika ada
+                $customer->tokens()->delete();
+                
+                // Create token dengan guard customer
+                $token = $customer->createToken(
+                    'customer-token-' . $customer->id_customer,
+                    ['customer'],
+                    null, // expires_at
+                    'customer' // guard name
+                )->plainTextToken;
+                
+                return response()->json([
+                    'success' => true,
+                    'message' => 'Login customer berhasil',
+                    'token' => $token,
+                    'token_type' => 'Bearer',
+                    'expires_in' => config('sanctum.expiration', 525600),
+                    'user' => [
+                        'id' => $customer->id_customer,
+                        'nama' => $customer->nama,
+                        'nama_lengkap' => $customer->nama_lengkap,
+                        'username' => $customer->username,
+                        'email' => $customer->email,
+                        'no_telepon' => $customer->no_telepon,
+                        'alamat' => $customer->alamat,
+                        'alamat_lengkap' => $customer->alamat_lengkap,
+                        'kota' => $customer->kota,
+                        'provinsi' => $customer->provinsi,
+                        'role' => 'customer',
+                        'type' => 'customer',
+                        'status' => $customer->status,
+                        'last_login' => $customer->last_login,
+                        'registered_at' => $customer->registered_at
+                    ]
+                ]);
+            }
+            
+            // Jika user_type adalah customer dan tidak ditemukan, langsung return error
+            if ($userType === 'customer') {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'Username atau password salah untuk customer'
+                ], 401);
+            }
+        }
+
+        // Jika sampai sini, berarti tidak ditemukan di semua tipe user
         return response()->json([
             'success' => false,
             'message' => 'Username atau password salah'
@@ -148,63 +261,93 @@ class AuthController extends Controller
                 ], 401);
             }
             
-            // Check user type from token
+            // Check token abilities untuk menentukan tipe user
             $token = $user->currentAccessToken();
             $abilities = $token->abilities ?? [];
             
             if (in_array('admin', $abilities)) {
-                // User is admin
-                $admin = Admin::find($user->tokenable_id);
-                
-                if (!$admin) {
+                // User adalah admin (bisa dari model Admin atau Karyawan dengan role admin)
+                if ($user instanceof \App\Models\Admin) {
                     return response()->json([
-                        'success' => false,
-                        'message' => 'Data admin tidak ditemukan'
-                    ], 404);
+                        'success' => true,
+                        'data' => [
+                            'id' => $user->id_admin,
+                            'nama' => $user->nama_lengkap,
+                            'username' => $user->username,
+                            'email' => $user->email,
+                            'no_telepon' => $user->no_telepon,
+                            'role' => 'admin',
+                            'type' => 'admin',
+                            'last_login' => $user->last_login,
+                            'created_at' => $user->created_at
+                        ]
+                    ]);
+                } elseif ($user instanceof \App\Models\Karyawan) {
+                    // Karyawan dengan role admin
+                    return response()->json([
+                        'success' => true,
+                        'data' => [
+                            'id' => $user->id_karyawan,
+                            'nama' => $user->nama,
+                            'username' => $user->username,
+                            'alamat' => $user->alamat,
+                            'no_telepon' => $user->no_telepon,
+                            'nik' => $user->nik,
+                            'foto_karyawan' => $user->foto_karyawan,
+                            'role' => $user->role,
+                            'status' => $user->status,
+                            'type' => 'karyawan',
+                            'has_admin_access' => true,
+                            'last_login' => $user->last_login,
+                            'created_at' => $user->created_at,
+                            'updated_at' => $user->updated_at
+                        ]
+                    ]);
                 }
-                
+            }
+            
+            if (in_array('karyawan', $abilities)) {
+                // User adalah karyawan (tanpa admin access)
                 return response()->json([
                     'success' => true,
                     'data' => [
-                        'id' => $admin->id_admin,
-                        'nama' => $admin->nama_lengkap,
-                        'username' => $admin->username,
-                        'email' => $admin->email,
-                        'no_telepon' => $admin->no_telepon,
-                        'role' => 'admin',
-                        'type' => 'admin',
-                        'last_login' => $admin->last_login,
-                        'created_at' => $admin->created_at
+                        'id' => $user->id_karyawan,
+                        'nama' => $user->nama,
+                        'username' => $user->username,
+                        'alamat' => $user->alamat,
+                        'no_telepon' => $user->no_telepon,
+                        'nik' => $user->nik,
+                        'foto_karyawan' => $user->foto_karyawan,
+                        'role' => $user->role,
+                        'status' => $user->status,
+                        'type' => 'karyawan',
+                        'last_login' => $user->last_login,
+                        'created_at' => $user->created_at,
+                        'updated_at' => $user->updated_at
                     ]
                 ]);
-                
-            } elseif (in_array('karyawan', $abilities)) {
-                // User is karyawan
-                $karyawan = Karyawan::find($user->tokenable_id);
-                
-                if (!$karyawan) {
-                    return response()->json([
-                        'success' => false,
-                        'message' => 'Data karyawan tidak ditemukan'
-                    ], 404);
-                }
-                
+            }
+            
+            if (in_array('customer', $abilities)) {
+                // User adalah customer
                 return response()->json([
                     'success' => true,
                     'data' => [
-                        'id' => $karyawan->id_karyawan,
-                        'nama' => $karyawan->nama,
-                        'username' => $karyawan->username,
-                        'alamat' => $karyawan->alamat,
-                        'no_telepon' => $karyawan->no_telepon,
-                        'nik' => $karyawan->nik,
-                        'foto_karyawan' => $karyawan->foto_karyawan,
-                        'role' => $karyawan->role,
-                        'status' => $karyawan->status,
-                        'type' => 'karyawan',
-                        'last_login' => $karyawan->last_login,
-                        'created_at' => $karyawan->created_at,
-                        'updated_at' => $karyawan->updated_at
+                        'id' => $user->id_customer,
+                        'nama' => $user->nama,
+                        'nama_lengkap' => $user->nama_lengkap,
+                        'username' => $user->username,
+                        'email' => $user->email,
+                        'no_telepon' => $user->no_telepon,
+                        'alamat' => $user->alamat,
+                        'alamat_lengkap' => $user->alamat_lengkap,
+                        'kota' => $user->kota,
+                        'provinsi' => $user->provinsi,
+                        'role' => 'customer',
+                        'type' => 'customer',
+                        'status' => $user->status,
+                        'last_login' => $user->last_login,
+                        'registered_at' => $user->registered_at
                     ]
                 ]);
             }
@@ -238,21 +381,30 @@ class AuthController extends Controller
                 ], 401);
             }
             
-            // Delete old token
-            $user->currentAccessToken()->delete();
-            
-            // Get user type
+            // Get current token abilities
             $token = $user->currentAccessToken();
             $abilities = $token->abilities ?? [];
             
-            // Create new token
+            // Delete old token
+            $user->currentAccessToken()->delete();
+            
+            // Determine guard based on abilities
+            $guard = null;
             if (in_array('admin', $abilities)) {
-                $newToken = $user->createToken('admin-token', ['admin'])->plainTextToken;
+                $guard = 'admin';
             } elseif (in_array('karyawan', $abilities)) {
-                $newToken = $user->createToken('karyawan-token', ['karyawan'])->plainTextToken;
-            } else {
-                $newToken = $user->createToken('user-token')->plainTextToken;
+                $guard = 'karyawan';
+            } elseif (in_array('customer', $abilities)) {
+                $guard = 'customer';
             }
+            
+            // Create new token with same abilities
+            $newToken = $user->createToken(
+                $guard . '-refresh-token',
+                $abilities,
+                null,
+                $guard
+            )->plainTextToken;
             
             return response()->json([
                 'success' => true,
@@ -300,30 +452,8 @@ class AuthController extends Controller
                 ], 401);
             }
             
-            // Check user type
-            $token = $user->currentAccessToken();
-            $abilities = $token->abilities ?? [];
-            
-            if (in_array('admin', $abilities)) {
-                $model = Admin::find($user->tokenable_id);
-            } elseif (in_array('karyawan', $abilities)) {
-                $model = Karyawan::find($user->tokenable_id);
-            } else {
-                return response()->json([
-                    'success' => false,
-                    'message' => 'Tipe user tidak dikenali'
-                ], 400);
-            }
-            
-            if (!$model) {
-                return response()->json([
-                    'success' => false,
-                    'message' => 'Data user tidak ditemukan'
-                ], 404);
-            }
-            
             // Verify current password
-            if (!Hash::check($request->current_password, $model->password)) {
+            if (!Hash::check($request->current_password, $user->password)) {
                 return response()->json([
                     'success' => false,
                     'message' => 'Password saat ini salah'
@@ -331,7 +461,7 @@ class AuthController extends Controller
             }
             
             // Update password
-            $model->update([
+            $user->update([
                 'password' => Hash::make($request->new_password)
             ]);
             
@@ -373,7 +503,8 @@ class AuthController extends Controller
                 'authenticated' => true,
                 'message' => 'Terautentikasi',
                 'data' => [
-                    'user_id' => $user->tokenable_id,
+                    'user_id' => $user->id_admin ?? $user->id_karyawan ?? $user->id_customer ?? null,
+                    'user_type' => get_class($user),
                     'abilities' => $abilities,
                     'expires_at' => $token->expires_at,
                     'last_used_at' => $token->last_used_at
