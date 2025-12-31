@@ -18,31 +18,23 @@ class CheckAdmin
         if (!$user) {
             return response()->json([
                 'success' => false,
-                'message' => 'Akses ditolak. Tidak terautentikasi.',
-                'error_code' => 'ACCESS_DENIED'
-            ], 403);
+                'message' => 'Tidak terautentikasi'
+            ], 401);
         }
         
-        // Check token abilities untuk admin
+        // Cek token abilities atau user role
         $token = $user->currentAccessToken();
         $abilities = $token->abilities ?? [];
         
-        if (!in_array('admin', $abilities)) {
-            // Cek jika ini karyawan dengan role admin
-            if (isset($user->role) && $user->role === 'admin') {
-                // Karyawan dengan role admin diizinkan
-                $request->attributes->set('karyawan_admin_id', $user->id_karyawan);
-                return $next($request);
-            }
-            
+        $isAdmin = in_array('admin', $abilities) || 
+                   (isset($user->role) && $user->role === 'admin');
+        
+        if (!$isAdmin) {
             return response()->json([
                 'success' => false,
-                'message' => 'Akses ditolak. Hanya admin yang dapat mengakses.',
-                'error_code' => 'ACCESS_DENIED_ADMIN'
+                'message' => 'Akses hanya untuk admin'
             ], 403);
         }
-        
-        $request->attributes->set('admin_id', $user->id_admin ?? null);
         
         return $next($request);
     }

@@ -69,4 +69,6 @@ class JamOperasional
         
         return $next($request);
     }
+
+    
 }

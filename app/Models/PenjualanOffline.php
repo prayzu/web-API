@@ -45,4 +45,14 @@ class PenjualanOffline extends Model
     {
         return $this->detail->sum('laba');
     }
+    // Di PenjualanOffline.php  
+public function scopeToday($query)
+{
+    return $query->whereDate('tgl_transaksi', today());
+}
+
+public function scopeByKasir($query, $kasirId)
+{
+    return $query->where('id_karyawan', $kasirId);
+}
 }

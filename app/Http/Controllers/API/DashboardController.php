@@ -344,4 +344,108 @@ class DashboardController extends Controller
             'data' => $allTransactions
         ]);
     }
+    public function monthlySales(Request $request)
+{
+    $year = $request->get('year', date('Y'));
+    
+    $monthlyData = [];
+    
+    for ($month = 1; $month <= 12; $month++) {
+        // Offline
+        $offline = PenjualanOffline::whereYear('tgl_transaksi', $year)
+            ->whereMonth('tgl_transaksi', $month)
+            ->sum('total_harga');
+            
+        // Online
+        $online = PesananOnline::where('status', 'completed')
+            ->whereYear('tgl_pesanan', $year)
+            ->whereMonth('tgl_pesanan', $month)
+            ->sum('total_bayar');
+            
+        $monthlyData[] = [
+            'bulan' => Carbon::create($year, $month, 1)->format('F'),
+            'offline' => (float) $offline,
+            'online' => (float) $online,
+            'total' => (float) ($offline + $online)
+        ];
+    }
+    
+    return response()->json([
+        'success' => true,
+        'tahun' => $year,
+        'data' => $monthlyData
+    ]);
+}
+
+public function customerGrowth(Request $request)
+{
+    $months = $request->get('months', 6);
+    
+    $growthData = [];
+    $startDate = Carbon::now()->subMonths($months - 1)->startOfMonth();
+    
+    for ($i = 0; $i < $months; $i++) {
+        $date = $startDate->copy()->addMonths($i);
+        $monthStart = $date->startOfMonth();
+        $monthEnd = $date->endOfMonth();
+        
+        $newCustomers = UserCustomer::whereBetween('registered_at', [$monthStart, $monthEnd])
+            ->count();
+            
+        $totalCustomers = UserCustomer::where('registered_at', '<=', $monthEnd)
+            ->count();
+            
+        $growthData[] = [
+            'bulan' => $monthStart->format('M Y'),
+            'customer_baru' => $newCustomers,
+            'total_customer' => $totalCustomers,
+            'pertumbuhan' => $newCustomers
+        ];
+    }
+    
+    return response()->json([
+        'success' => true,
+        'periode' => $months . ' bulan terakhir',
+        'data' => $growthData
+    ]);
+}
+
+public function kasirPerformance(Request $request)
+{
+    $period = $request->get('period', 'month'); // week, month, year
+    
+    $startDate = match($period) {
+        'week' => Carbon::now()->startOfWeek(),
+        'month' => Carbon::now()->startOfMonth(),
+        'year' => Carbon::now()->startOfYear(),
+        default => Carbon::now()->startOfMonth()
+    };
+    
+    $performance = Karyawan::where('role', 'kasir')
+        ->where('status', 'aktif')
+        ->withCount(['penjualanOffline' => function($query) use ($startDate) {
+            $query->where('tgl_transaksi', '>=', $startDate);
+        }])
+        ->withSum(['penjualanOffline' => function($query) use ($startDate) {
+            $query->where('tgl_transaksi', '>=', $startDate);
+        }], 'total_harga')
+        ->orderBy('penjualan_offline_sum_total_harga', 'desc')
+        ->get()
+        ->map(function($kasir) {
+            return [
+                'id_karyawan' => $kasir->id_karyawan,
+                'nama' => $kasir->nama,
+                'jumlah_transaksi' => $kasir->penjualan_offline_count,
+                'total_penjualan' => (float) ($kasir->penjualan_offline_sum_total_harga ?? 0),
+                'rata_per_transaksi' => $kasir->penjualan_offline_count > 0 ? 
+                    ($kasir->penjualan_offline_sum_total_harga ?? 0) / $kasir->penjualan_offline_count : 0
+            ];
+        });
+    
+    return response()->json([
+        'success' => true,
+        'periode' => $period,
+        'data' => $performance
+    ]);
+}
 }

@@ -46,7 +46,10 @@ class PesananOnlineController extends Controller
             // Validasi stok dan hitung subtotal
             foreach ($request->items as $item) {
                 $kaos = Kaos::find($item['id_kaos']);
-                $stok = Stok::where('id_kaos', $item['id_kaos'])->first();
+                // Gunakan lockForUpdate untuk mencegah race condition saat cek stok
+                $stok = Stok::where('id_kaos', $item['id_kaos'])
+                    ->lockForUpdate()
+                    ->first();
                 
                 if (!$kaos || $kaos->status !== 'aktif') {
                     throw new \Exception("Produk {$item['id_kaos']} tidak aktif");
@@ -282,7 +285,9 @@ class PesananOnlineController extends Controller
             DB::beginTransaction();
             try {
                 foreach ($pesanan->detail as $detail) {
-                    $stok = Stok::where('id_kaos', $detail->id_kaos)->first();
+                    $stok = Stok::where('id_kaos', $detail->id_kaos)
+                        ->lockForUpdate()
+                        ->first();
                     if ($stok) {
                         $stok->decrement('qty_hold', $detail->qty);
                     }
@@ -345,7 +350,9 @@ class PesananOnlineController extends Controller
         try {
             // Release stok hold
             foreach ($pesanan->detail as $detail) {
-                $stok = Stok::where('id_kaos', $detail->id_kaos)->first();
+                $stok = Stok::where('id_kaos', $detail->id_kaos)
+                    ->lockForUpdate()
+                    ->first();
                 if ($stok) {
                     $stok->decrement('qty_hold', $detail->qty);
                 }

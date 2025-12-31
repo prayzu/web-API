@@ -49,17 +49,28 @@ class OperasionalToko extends Model
         }
 
         $now = now();
-        $today = strtolower($now->englishDayOfWeek);
-
-        // Cek hari libur
-        if ($this->hari_libur && in_array($today, explode(',', strtolower($this->hari_libur)))) {
-            return false;
-        }
-
-        // Cek jam operasional
         $jamBuka = \Carbon\Carbon::parse($this->jam_buka);
         $jamTutup = \Carbon\Carbon::parse($this->jam_tutup);
-
-        return $now->between($jamBuka, $jamTutup);
+        
+        // Handle kasus buka sampai lewat tengah malam
+        if ($jamTutup < $jamBuka) {
+            $jamTutup->addDay();
+            if ($now < $jamBuka) {
+                $now->addDay();
+            }
+        }
+        
+        return $now >= $jamBuka && $now <= $jamTutup;
     }
+
+    public function isHariLibur()
+    {
+        $hariSekarang = now()->englishDayOfWeek;
+        $hariLibur = explode(',', $this->hari_libur);
+        
+        return in_array(strtolower($hariSekarang), array_map('strtolower', $hariLibur));
+    }
+
+
+    
 }

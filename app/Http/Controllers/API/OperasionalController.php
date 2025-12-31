@@ -174,4 +174,54 @@ class OperasionalController extends Controller
             ]
         ]);
     }
+
+    public function jamOperasional()
+{
+    $offline = OperasionalToko::where('tipe_toko', 'offline')->first();
+    $online = OperasionalToko::where('tipe_toko', 'online')->first();
+    
+    return response()->json([
+        'success' => true,
+        'data' => [
+            'offline' => [
+                'jam_buka' => $offline->jam_buka ?? '10:00',
+                'jam_tutup' => $offline->jam_tutup ?? '20:00',
+                'hari_libur' => $offline->hari_libur ?? 'Monday',
+                'status' => $offline->status ?? 'buka'
+            ],
+            'online' => [
+                'jam_buka' => $online->jam_buka ?? '10:00',
+                'jam_tutup' => $online->jam_tutup ?? '17:00',
+                'hari_libur' => $online->hari_libur ?? '',
+                'status' => $online->status ?? 'buka'
+            ]
+        ]
+    ]);
+}
+
+public function currentStatus()
+{
+    $currentTime = now();
+    $currentDay = $currentTime->format('l');
+    
+    $offline = OperasionalToko::where('tipe_toko', 'offline')->first();
+    $online = OperasionalToko::where('tipe_toko', 'online')->first();
+    
+    return response()->json([
+        'success' => true,
+        'data' => [
+            'current_time' => $currentTime->format('H:i:s'),
+            'current_day' => $currentDay,
+            'offline' => [
+                'is_open' => $offline ? $offline->isOpenNow() : false,
+                'next_open' => '10:00', // Logic untuk next open time
+                'message' => $currentDay === 'Monday' ? 'Hari ini libur (Senin)' : 'Sedang buka'
+            ],
+            'online' => [
+                'is_open' => $online ? $online->isOpenNow() : true, // Online selalu buka kecuali weekend?
+                'next_open' => '10:00'
+            ]
+        ]
+    ]);
+}
 }

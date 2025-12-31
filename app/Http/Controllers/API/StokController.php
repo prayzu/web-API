@@ -166,4 +166,41 @@ class StokController extends Controller
             'data' => $stokAlert
         ]);
     }
+public function check($id_kaos, Request $request)
+{
+    $request->validate(['qty' => 'required|integer|min:1']);
+    
+    $stok = Stok::where('id_kaos', $id_kaos)->first();
+    
+    if (!$stok) {
+        return response()->json([
+            'success' => false,
+            'message' => 'Produk tidak ditemukan'
+        ], 404);
+    }
+    
+    $tersedia = $stok->qty_tersedia - $stok->qty_hold;
+    
+    return response()->json([
+        'success' => true,
+        'data' => [
+            'tersedia' => $tersedia,
+            'cukup' => $tersedia >= $request->qty,
+            'stok' => $stok
+        ]
+    ]);
+}
+
+public function summary()
+{
+    $totalProduk = Kaos::where('status', 'aktif')->count();
+    $totalStok = Stok::sum('qty_tersedia');
+    $lowStock = Stok::whereRaw('qty_tersedia <= min_stok')->count();
+    
+    return response()->json([
+        'success' => true,
+        'data' => compact('totalProduk', 'totalStok', 'lowStock')
+    ]);
+}
+
 }

@@ -68,4 +68,16 @@ class PesananOnline extends Model
     {
         return $this->hasMany(Notifikasi::class, 'id_pesanan', 'id_pesanan');
     }
+    // Di PesananOnline.php
+public function scopePendingVerification($query)
+{
+    return $query->where('status', 'waiting_verification');
+}
+
+public function scopeByCustomer($query, $customerId)
+{
+    return $query->where('id_customer', $customerId);
+}
+
+
 }

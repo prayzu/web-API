@@ -10,6 +10,7 @@ use App\Models\Stok;
 use App\Models\Notifikasi;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Facades\Log;
 
 class VerifikasiPembayaranController extends Controller
 {
@@ -131,6 +132,17 @@ class VerifikasiPembayaranController extends Controller
             ], 400);
         }
         
+        // Cek jika pesanan sudah expired (lebih dari 24 jam)
+        if ($verifikasi->pesanan && $verifikasi->pesanan->created_at->diffInHours(now()) > 24) {
+            // Auto cancel
+            $this->autoExpirePesanan($verifikasi->pesanan);
+            
+            return response()->json([
+                'success' => false,
+                'message' => 'Pesanan sudah expired (lebih dari 24 jam)'
+            ], 400);
+        }
+        
         DB::beginTransaction();
         try {
             // Update verifikasi
@@ -148,13 +160,15 @@ class VerifikasiPembayaranController extends Controller
                 'catatan_kasir' => $request->catatan
             ]);
             
-            // Konversi stok dari HOLD ke terpotong
+            // PERBAIKAN: Cukup kurangi qty_tersedia saja, karena qty_hold sudah dikurangi saat pembuatan pesanan
             foreach ($verifikasi->pesanan->detail as $detail) {
                 $stok = Stok::where('id_kaos', $detail->id_kaos)->first();
                 if ($stok) {
-                    // Kurangi hold dan kurangi tersedia
-                    $stok->decrement('qty_hold', $detail->qty);
+                    // Hanya kurangi qty_tersedia, karena qty_hold sudah dikurangi saat pembuatan pesanan
                     $stok->decrement('qty_tersedia', $detail->qty);
+                    
+                    // Jangan decrement qty_hold lagi karena sudah dikurangi saat pembuatan pesanan
+                    // $stok->decrement('qty_hold', $detail->qty); // HAPUS BARIS INI
                 }
             }
             
@@ -229,11 +243,13 @@ class VerifikasiPembayaranController extends Controller
                 'catatan_kasir' => "Pembayaran ditolak: " . $request->alasan_reject
             ]);
             
-            // Release stok hold
+            // Release stok hold dan kembalikan ke qty_tersedia
             foreach ($verifikasi->pesanan->detail as $detail) {
                 $stok = Stok::where('id_kaos', $detail->id_kaos)->first();
                 if ($stok) {
+                    // Kurangi qty_hold dan tambah kembali ke qty_tersedia
                     $stok->decrement('qty_hold', $detail->qty);
+                    $stok->increment('qty_tersedia', $detail->qty); // Kembalikan stok
                 }
             }
             
@@ -261,6 +277,51 @@ class VerifikasiPembayaranController extends Controller
                 'success' => false,
                 'message' => $e->getMessage()
             ], 500);
+        }
+    }
+    
+    // Auto expire pesanan (release stok hold dan update status)
+    private function autoExpirePesanan($pesanan)
+    {
+        DB::beginTransaction();
+        try {
+            // Release stok hold dan kembalikan ke qty_tersedia
+            foreach ($pesanan->detail as $detail) {
+                $stok = Stok::where('id_kaos', $detail->id_kaos)->first();
+                if ($stok) {
+                    $stok->decrement('qty_hold', $detail->qty);
+                    $stok->increment('qty_tersedia', $detail->qty); // Kembalikan stok
+                }
+            }
+
+            // Update pesanan status
+            $pesanan->update([
+                'status' => 'expired',
+                'catatan_kasir' => 'Pesanan expired (lebih dari 24 jam tidak diverifikasi)'
+            ]);
+
+            // Mark related verifikasi as expired if exists
+            $verifikasi = VerifikasiPembayaran::where('id_pesanan', $pesanan->id_pesanan)->first();
+            if ($verifikasi) {
+                $verifikasi->update([
+                    'status_verifikasi' => 'expired'
+                ]);
+            }
+
+            // Notify customer
+            Notifikasi::create([
+                'id_customer' => $pesanan->id_customer,
+                'id_pesanan' => $pesanan->id_pesanan,
+                'tipe' => 'status_update',
+                'judul' => 'Pesanan Expired',
+                'pesan' => "Pesanan {$pesanan->id_pesanan} telah expired karena tidak diverifikasi dalam 24 jam.",
+                'status_baca' => 'unread'
+            ]);
+
+            DB::commit();
+        } catch (\Exception $e) {
+            DB::rollBack();
+            Log::error('Auto expire failed: ' . $e->getMessage());
         }
     }
     

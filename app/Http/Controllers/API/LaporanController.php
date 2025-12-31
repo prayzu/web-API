@@ -366,4 +366,62 @@ class LaporanController extends Controller
             'url' => '#'
         ]);
     }
+
+    public function chartData(Request $request)
+{
+    $request->validate([
+        'type' => 'required|in:daily,monthly,yearly',
+        'period' => 'required|date'
+    ]);
+    
+    // Implementasi chart data
+    return response()->json([
+        'success' => true,
+        'data' => [
+            'labels' => ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun'],
+            'datasets' => [
+                [
+                    'label' => 'Penjualan Offline',
+                    'data' => [1000000, 1200000, 800000, 1500000, 2000000, 1800000]
+                ],
+                [
+                    'label' => 'Penjualan Online',
+                    'data' => [500000, 800000, 600000, 900000, 1200000, 1000000]
+                ]
+            ]
+        ]
+    ]);
+}
+
+public function bestSellingProducts(Request $request)
+{
+    $request->validate([
+        'limit' => 'nullable|integer|min:1|max:50',
+        'period' => 'nullable|date_format:Y-m'
+    ]);
+    
+    $limit = $request->get('limit', 10);
+    
+    // Query produk terlaris
+    $bestSellers = DB::table('detail_penjualan_offline as dpo')
+        ->join('kaos', 'dpo.id_kaos', '=', 'kaos.id_kaos')
+        ->select(
+            'kaos.id_kaos',
+            'kaos.merek_kaos',
+            'kaos.type_kaos',
+            'kaos.size',
+            DB::raw('SUM(dpo.qty) as total_terjual'),
+            DB::raw('SUM(dpo.subtotal) as total_penjualan')
+        )
+        ->groupBy('kaos.id_kaos', 'kaos.merek_kaos', 'kaos.type_kaos', 'kaos.size')
+        ->orderByDesc('total_terjual')
+        ->limit($limit)
+        ->get();
+    
+    return response()->json([
+        'success' => true,
+        'data' => $bestSellers,
+        'meta' => ['limit' => $limit]
+    ]);
+}
 }
