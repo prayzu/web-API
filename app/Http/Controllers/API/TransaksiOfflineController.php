@@ -9,6 +9,7 @@ use App\Models\DetailPenjualanOffline;
 use App\Models\Kaos;
 use App\Models\Stok;
 use App\Models\Karyawan;
+use App\Models\LogAktivitas;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Support\Facades\Log;
@@ -17,126 +18,135 @@ class TransaksiOfflineController extends Controller
 {
     // Buat transaksi baru
     public function store(Request $request)
-    {
-        $validator = Validator::make($request->all(), [
-            'id_karyawan' => 'required|exists:karyawan,id_karyawan',
-            'items' => 'required|array|min:1',
-            'items.*.id_kaos' => 'required|exists:kaos,id_kaos',
-            'items.*.qty' => 'required|integer|min:1',
-            'metode_bayar' => 'required|in:tunai,qris,transfer',
-            'bayar' => 'required|numeric|min:0',
-            'catatan' => 'nullable|string'
-        ]);
+{
+    $validator = Validator::make($request->all(), [
+        'id_karyawan' => 'required|exists:karyawan,id_karyawan',
+        'items' => 'required|array|min:1',
+        'items.*.id_kaos' => 'required|exists:kaos,id_kaos',
+        'items.*.qty' => 'required|integer|min:1',
+        'metode_bayar' => 'required|in:tunai,qris,transfer',
+        'bayar' => 'required|numeric|min:0',
+        'catatan' => 'nullable|string'
+    ]);
+    
+    if ($validator->fails()) {
+        return response()->json([
+            'success' => false,
+            'errors' => $validator->errors()
+        ], 422);
+    }
+    
+    DB::beginTransaction();
+    try {
+        $totalHarga = 0;
+        $totalLaba = 0;
+        $itemsData = [];
         
-        if ($validator->fails()) {
-            return response()->json([
-                'success' => false,
-                'errors' => $validator->errors()
-            ], 422);
+        foreach ($request->items as $item) {
+            $kaos = Kaos::find($item['id_kaos']);
+            $stok = Stok::where('id_kaos', $item['id_kaos'])
+                ->lockForUpdate()
+                ->first();
+            
+            if (!$kaos || $kaos->status !== 'aktif') {
+                throw new \Exception("Produk {$item['id_kaos']} tidak aktif atau tidak ditemukan");
+            }
+            
+            if (!$stok || $stok->qty_tersedia < $item['qty']) {
+                throw new \Exception("Stok tidak cukup untuk produk {$kaos->merek_kaos}");
+            }
+            
+            $subtotal = $kaos->harga_jual * $item['qty'];
+            $laba = ($kaos->harga_jual - $kaos->harga_pokok) * $item['qty'];
+            
+            $totalHarga += $subtotal;
+            $totalLaba += $laba;
+            
+            $itemsData[] = [
+                'kaos' => $kaos,
+                'stok' => $stok,
+                'qty' => $item['qty'],
+                'subtotal' => $subtotal,
+                'laba' => $laba
+            ];
         }
         
-        DB::beginTransaction();
-        try {
-            $totalHarga = 0;
-            $totalLaba = 0;
-            $itemsData = [];
+        if ($request->metode_bayar === 'tunai' && $request->bayar < $totalHarga) {
+            throw new \Exception("Pembayaran tunai kurang. Total: {$totalHarga}, Bayar: {$request->bayar}");
+        }
+        
+        $kembalian = $request->metode_bayar === 'tunai' ? max(0, $request->bayar - $totalHarga) : 0;
+        
+        // Buat transaksi - Eloquent akan otomatis set created_at/updated_at
+        $transaksi = PenjualanOffline::create([
+            'id_karyawan' => $request->id_karyawan,
+            'total_harga' => $totalHarga,
+            'metode_bayar' => $request->metode_bayar,
+            'bayar' => $request->bayar,
+            'kembalian' => $kembalian,
+            'catatan' => $request->catatan
+            // JANGAN tambahkan created_at/updated_at manual!
+        ]);
+        
+        foreach ($itemsData as $item) {
+            // Update stok - Eloquent akan otomatis update updated_at
+            $item['stok']->decrement('qty_tersedia', $item['qty']);
             
-            // Validasi stok dan hitung total
-            foreach ($request->items as $item) {
-                $kaos = Kaos::find($item['id_kaos']);
-                // Gunakan lockForUpdate untuk mencegah race condition saat update stok
-                $stok = Stok::where('id_kaos', $item['id_kaos'])
-                    ->lockForUpdate()
-                    ->first();
-                
-                if (!$kaos || $kaos->status !== 'aktif') {
-                    throw new \Exception("Produk {$item['id_kaos']} tidak aktif atau tidak ditemukan");
-                }
-                
-                if (!$stok || $stok->qty_tersedia < $item['qty']) {
-                    throw new \Exception("Stok tidak cukup untuk produk {$kaos->merek_kaos} (tersedia: {$stok->qty_tersedia}, dibutuhkan: {$item['qty']})");
-                }
-                
-                // Hitung subtotal dan laba
-                $subtotal = $kaos->harga_jual * $item['qty'];
-                $laba = ($kaos->harga_jual - $kaos->harga_pokok) * $item['qty'];
-                
-                $totalHarga += $subtotal;
-                $totalLaba += $laba;
-                
-                $itemsData[] = [
-                    'kaos' => $kaos,
-                    'stok' => $stok,
-                    'qty' => $item['qty'],
-                    'subtotal' => $subtotal,
-                    'laba' => $laba
-                ];
-            }
-            
-            // Validasi pembayaran
-            if ($request->metode_bayar === 'tunai' && $request->bayar < $totalHarga) {
-                throw new \Exception("Pembayaran tunai kurang. Total: {$totalHarga}, Bayar: {$request->bayar}");
-            }
-            
-            $kembalian = $request->metode_bayar === 'tunai' ? max(0, $request->bayar - $totalHarga) : 0;
-            
-            // Buat transaksi (ID akan auto-generate dari trigger)
-            $transaksi = PenjualanOffline::create([
-                'id_karyawan' => $request->id_karyawan,
-                'total_harga' => $totalHarga,
-                'metode_bayar' => $request->metode_bayar,
-                'bayar' => $request->bayar,
-                'kembalian' => $kembalian,
-                'catatan' => $request->catatan
+            // Simpan detail - Eloquent otomatis set created_at/updated_at
+            DetailPenjualanOffline::create([
+                'id_transaksi' => $transaksi->id_transaksi,
+                'id_kaos' => $item['kaos']->id_kaos,
+                'qty' => $item['qty'],
+                'harga_satuan' => $item['kaos']->harga_jual,
+                'subtotal' => $item['subtotal'],
+                'laba' => $item['laba']
             ]);
-            
-            // Simpan detail dan update stok
-            foreach ($itemsData as $item) {
-                // Update stok
-                $item['stok']->decrement('qty_tersedia', $item['qty']);
-                
-                // Simpan detail transaksi
-                DetailPenjualanOffline::create([
-                    'id_transaksi' => $transaksi->id_transaksi,
-                    'id_kaos' => $item['kaos']->id_kaos,
-                    'qty' => $item['qty'],
-                    'harga_satuan' => $item['kaos']->harga_jual,
-                    'subtotal' => $item['subtotal'],
-                    'laba' => $item['laba']
-                ]);
-            }
-            
-            DB::commit();
-            
-            return response()->json([
-                'success' => true,
-                'message' => 'Transaksi berhasil',
-                'data' => [
-                    'id_transaksi' => $transaksi->id_transaksi,
-                    'tgl_transaksi' => $transaksi->tgl_transaksi,
-                    'total_harga' => $totalHarga,
-                    'total_laba' => $totalLaba,
-                    'metode_bayar' => $transaksi->metode_bayar,
-                    'bayar' => $transaksi->bayar,
-                    'kembalian' => $transaksi->kembalian,
-                    'items' => $itemsData
-                ]
-            ], 201);
-            
-        } catch (\Throwable $e) {
-                DB::rollBack();
-    
-                Log::error('Transaksi gagal: ' . $e->getMessage(), [
-                    'trace' => $e->getTraceAsString(),
-                    'request' => $request->all()
-                ]);
-                
-                return response()->json([
-                    'success' => false,
-                    'message' => 'Transaksi gagal: ' . $e->getMessage()
-                ], 500);
-                    }
+        }
+        
+        // Log aktivitas (gunakan model LogAktivitas jika ada)
+        if (class_exists('App\Models\LogAktivitas')) {
+            \App\Models\LogAktivitas::create([
+                'user_id' => $request->id_karyawan,
+                'user_type' => 'karyawan',
+                'aktivitas' => 'CREATE',
+                'modul' => 'Transaksi',
+                'detail' => "Transaksi offline {$transaksi->id_transaksi} - Total: {$totalHarga}",
+                'ip_address' => $request->ip()
+            ]);
+        }
+        
+        DB::commit();
+        
+        return response()->json([
+            'success' => true,
+            'message' => 'Transaksi berhasil',
+            'data' => [
+                'id_transaksi' => $transaksi->id_transaksi,
+                'tgl_transaksi' => $transaksi->tgl_transaksi,
+                'total_harga' => $totalHarga,
+                'total_laba' => $totalLaba,
+                'metode_bayar' => $transaksi->metode_bayar,
+                'bayar' => $transaksi->bayar,
+                'kembalian' => $transaksi->kembalian,
+                'created_at' => $transaksi->created_at,
+                'updated_at' => $transaksi->updated_at
+            ]
+        ], 201);
+        
+    } catch (\Throwable $e) {
+        DB::rollBack();
+        
+        Log::error('Transaksi gagal: ' . $e->getMessage(), [
+            'trace' => $e->getTraceAsString(),
+            'request' => $request->all()
+        ]);
+        
+        return response()->json([
+            'success' => false,
+            'message' => 'Transaksi gagal: ' . $e->getMessage()
+        ], 500);
     }
+}
     
     // List transaksi
     public function index(Request $request)

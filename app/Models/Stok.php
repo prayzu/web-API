@@ -11,7 +11,7 @@ class Stok extends Model
 
     protected $table = 'stok';
     protected $primaryKey = 'id_stok';
-
+    public $timestamps = true;
     protected $fillable = [
         'id_kaos',
         'qty_tersedia',

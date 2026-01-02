@@ -11,7 +11,7 @@ class DetailPenjualanOffline extends Model
 
     protected $table = 'detail_penjualan_offline';
     protected $primaryKey = 'id_detail';
-
+    public $timestamps = true;
     protected $fillable = [
         'id_transaksi',
         'id_kaos',

@@ -13,6 +13,7 @@ class PenjualanOffline extends Model
     protected $primaryKey = 'id_transaksi';
     public $incrementing = false;
     protected $keyType = 'string';
+    public $timestamps = true;
 
     protected $fillable = [
         'id_transaksi',
