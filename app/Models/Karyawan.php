@@ -38,7 +38,8 @@ class Karyawan extends Authenticatable
     protected $casts = [
         'created_at' => 'datetime',
         'updated_at' => 'datetime',
-        'last_login' => 'datetime'
+        'last_login' => 'datetime',
+        'id_karyawan' => 'string',
     ];
 
     public function admin()

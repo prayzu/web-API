@@ -159,7 +159,8 @@ class AuthController extends Controller
                 }
                 
                 // Update last login
-                $customer->update(['last_login' => now()]);
+                $customer->last_login = now();
+                $customer->saveQuietly();
                 
                 // Hapus token lama jika ada
                 $customer->tokens()->delete();

@@ -14,6 +14,8 @@ class UserCustomer extends Authenticatable
     protected $table = 'user_customer';
     protected $primaryKey = 'id_customer';
 
+public $timestamps = false; 
+    
     protected $fillable = [
         'nama',
         'username',

@@ -75,7 +75,8 @@ class CustomerAuthController extends Controller
         }
         
         // Update last login
-        $customer->update(['last_login' => now()]);
+        $customer->last_login = now();
+        $customer->saveQuietly();
         
         $token = $customer->createToken('customer-token')->plainTextToken;
         
