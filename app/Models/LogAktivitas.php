@@ -11,6 +11,13 @@ class LogAktivitas extends Model
 
     protected $table = 'log_aktivitas';
     protected $primaryKey = 'id_log';
+    
+    // TAMBAHKAN INI: Nonaktifkan timestamps default
+    public $timestamps = false;
+    
+    // TAMBAHKAN INI: Kolom timestamp custom
+    const CREATED_AT = 'timestamp';
+    const UPDATED_AT = null;
 
     protected $fillable = [
         'user_id',
@@ -19,6 +26,7 @@ class LogAktivitas extends Model
         'modul',
         'detail',
         'ip_address'
+        // JANGAN tambahkan 'timestamp' di sini
     ];
 
     protected $casts = [

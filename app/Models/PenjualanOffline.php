@@ -14,9 +14,9 @@ class PenjualanOffline extends Model
     public $incrementing = false;
     protected $keyType = 'string';
     public $timestamps = true;
+    
 
     protected $fillable = [
-        'id_transaksi',
         'id_karyawan',
         'total_harga',
         'metode_bayar',
@@ -32,6 +32,7 @@ class PenjualanOffline extends Model
         'tgl_transaksi' => 'datetime'
     ];
 
+
     public function karyawan()
     {
         return $this->belongsTo(Karyawan::class, 'id_karyawan', 'id_karyawan');
@@ -46,14 +47,14 @@ class PenjualanOffline extends Model
     {
         return $this->detail->sum('laba');
     }
-    // Di PenjualanOffline.php  
-public function scopeToday($query)
-{
-    return $query->whereDate('tgl_transaksi', today());
-}
+    
+    public function scopeToday($query)
+    {
+        return $query->whereDate('tgl_transaksi', today());
+    }
 
-public function scopeByKasir($query, $kasirId)
-{
-    return $query->where('id_karyawan', $kasirId);
-}
+    public function scopeByKasir($query, $kasirId)
+    {
+        return $query->where('id_karyawan', $kasirId);
+    }
 }
