@@ -323,27 +323,81 @@ class LaporanController extends Controller
         ]);
     }
     
-    // Laporan by kasir
-    public function byKasir($id_karyawan)
-    {
-        $transaksi = PenjualanOffline::with(['detail.kaos'])
-            ->where('id_karyawan', $id_karyawan)
-            ->orderBy('tgl_transaksi', 'desc')
-            ->get();
-        
-        $totalPenjualan = $transaksi->sum('total_harga');
-        $totalLaba = DetailPenjualanOffline::whereIn('id_transaksi', $transaksi->pluck('id_transaksi'))
-            ->sum('laba');
-        
-        return response()->json([
-            'success' => true,
-            'id_karyawan' => $id_karyawan,
-            'jumlah_transaksi' => $transaksi->count(),
-            'total_penjualan' => (float) $totalPenjualan,
-            'total_laba' => (float) $totalLaba,
-            'data' => $transaksi
-        ]);
+    // Laporan by kasir dengan filter tanggal
+public function byKasir(Request $request, $id_karyawan)
+{
+    $request->validate([
+        'start_date' => 'nullable|date',
+        'end_date' => 'nullable|date|after_or_equal:start_date',
+    ]);
+    
+    $startDate = $request->get('start_date');
+    $endDate = $request->get('end_date');
+    
+    // Query transaksi
+    $query = PenjualanOffline::with(['detail.kaos'])
+        ->where('id_karyawan', $id_karyawan);
+    
+    // Tambahkan filter tanggal jika ada
+    if ($startDate && $endDate) {
+        $query->whereBetween('tgl_transaksi', [$startDate, $endDate]);
     }
+    
+    $transaksi = $query->orderBy('tgl_transaksi', 'desc')
+        ->get();
+    
+    $totalPenjualan = $transaksi->sum('total_harga');
+    $totalLaba = DetailPenjualanOffline::whereIn('id_transaksi', $transaksi->pluck('id_transaksi'))
+        ->sum('laba');
+    
+    // Format response untuk frontend
+    $transaksiFormatted = $transaksi->map(function ($item) {
+        $jumlahItem = $item->detail->sum('qty');
+        
+        return [
+            'id_transaksi' => $item->id_transaksi,
+            'tgl_transaksi' => $item->tgl_transaksi,
+            'tanggal' => $item->tgl_transaksi->format('Y-m-d'),
+            'waktu' => $item->tgl_transaksi->format('H:i:s'),
+            'total_harga' => (float) $item->total_harga,
+            'metode_bayar' => $item->metode_bayar,
+            'bayar' => (float) $item->bayar,
+            'kembalian' => (float) $item->kembalian,
+            'jumlah_item' => $jumlahItem,
+            'detail' => $item->detail->map(function ($detail) {
+                return [
+                    'id_kaos' => $detail->id_kaos,
+                    'qty' => $detail->qty,
+                    'harga_satuan' => (float) $detail->harga_satuan,
+                    'subtotal' => (float) $detail->subtotal,
+                    'kaos' => $detail->kaos ? [
+                        'merek_kaos' => $detail->kaos->merek_kaos,
+                        'type_kaos' => $detail->kaos->type_kaos,
+                        'warna_kaos' => $detail->kaos->warna_kaos,
+                        'size' => $detail->kaos->size
+                    ] : null
+                ];
+            })
+        ];
+    });
+    
+    // Hitung rata-rata
+    $rataRata = $transaksi->count() > 0 ? $totalPenjualan / $transaksi->count() : 0;
+    
+    return response()->json([
+        'success' => true,
+        'id_karyawan' => $id_karyawan,
+        'periode' => [
+            'start_date' => $startDate,
+            'end_date' => $endDate
+        ],
+        'jumlah_transaksi' => $transaksi->count(),
+        'total_penjualan' => (float) $totalPenjualan,
+        'total_laba' => (float) $totalLaba,
+        'rata_rata_transaksi' => (float) $rataRata,
+        'data' => $transaksiFormatted
+    ]);
+}
     
     // Export PDF (placeholder)
     public function exportPdf(Request $request)
