@@ -134,25 +134,56 @@ Route::middleware(['auth:customer', 'customer.check'])->group(function () {
 });
 
 // ==================== KARYAWAN ROUTES ====================
-Route::middleware(['auth:karyawan', 'karyawan.check'])->group(function () {
+Route::middleware(['auth:sanctum'])->group(function () {
     
+
     // ===== KAOS (PRODUK) =====
-    Route::prefix('kaos')->group(function () {
-        Route::get('/', [ProdukController::class, 'index']);
-        Route::get('/active', [ProdukController::class, 'active']);
-        Route::get('/{id}', [ProdukController::class, 'show']);
-        Route::post('/', [ProdukController::class, 'store']);
-        Route::put('/{id}', [ProdukController::class, 'update']);
-        Route::delete('/{id}', [ProdukController::class, 'destroy']);
-        Route::get('/search', [ProdukController::class, 'search']);
-        Route::get('/filter', [ProdukController::class, 'filter']);
-        Route::get('/merek/{merek}', [ProdukController::class, 'byMerek']);
-        Route::get('/count', [ProdukController::class, 'count']);
-        Route::get('/count/active', [ProdukController::class, 'countActive']);
-        Route::post('/{id}/upload-foto', [ProdukController::class, 'uploadFoto']);
-        Route::patch('/{id}/harga', [ProdukController::class, 'updateHarga']);
-        Route::patch('/{id}/status', [ProdukController::class, 'updateStatus']);
-    });
+Route::prefix('kaos')->group(function () {
+    // Route yang bisa diakses semua karyawan (tanpa admin)
+    Route::get('/', [ProdukController::class, 'index']);
+    Route::get('/active', [ProdukController::class, 'active']);
+    Route::get('/{id}', [ProdukController::class, 'show']);
+    Route::get('/search', [ProdukController::class, 'search']);
+    Route::get('/filter', [ProdukController::class, 'filter']);
+    Route::get('/merek/{merek}', [ProdukController::class, 'byMerek']);
+    Route::get('/count', [ProdukController::class, 'count']);
+    Route::get('/count/active', [ProdukController::class, 'countActive']);
+    
+    // Route yang hanya bisa diakses admin
+    Route::post('/', [ProdukController::class, 'store'])
+        ->middleware('admin.check');
+    
+    Route::put('/{id}', [ProdukController::class, 'update'])
+        ->middleware('admin.check');
+    
+    Route::delete('/{id}', [ProdukController::class, 'destroy'])
+        ->middleware('admin.check');
+    
+    Route::post('/{id}/upload-foto', [ProdukController::class, 'uploadFoto'])
+        ->middleware('admin.check');
+    
+    Route::patch('/{id}/harga', [ProdukController::class, 'updateHarga'])
+        ->middleware('admin.check');
+    
+    Route::patch('/{id}/status', [ProdukController::class, 'updateStatus'])
+        ->middleware('admin.check');
+    
+    // Route untuk laporan produk (hanya admin)
+    Route::get('/report/summary', [ProdukController::class, 'reportSummary'])
+        ->middleware('admin.check');
+    
+    Route::get('/report/low-stock', [ProdukController::class, 'reportLowStock'])
+        ->middleware('admin.check');
+    
+    Route::get('/report/out-of-stock', [ProdukController::class, 'reportOutOfStock'])
+        ->middleware('admin.check');
+    
+    Route::get('/export', [ProdukController::class, 'export'])
+        ->middleware('admin.check');
+    
+    Route::get('/stats/daily', [ProdukController::class, 'dailyStats'])
+        ->middleware('admin.check');
+});
     
     // ===== STOK MANAGEMENT =====
     Route::prefix('stok')->group(function () {

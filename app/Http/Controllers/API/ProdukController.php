@@ -10,6 +10,7 @@ use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Support\Facades\DB;
 
+
 class ProdukController extends Controller
 {
     // ==================== PUBLIC ROUTES ====================
@@ -193,76 +194,84 @@ class ProdukController extends Controller
         ]);
     }
     
-    public function store(Request $request)
-    {
-        // Hanya admin yang bisa menambahkan produk baru
-        if (!$this->isAdmin($request)) {
-            return response()->json([
-                'success' => false,
-                'message' => 'Hanya admin yang dapat menambahkan produk baru.'
-            ], 403);
-        }
-        
-        $validator = Validator::make($request->all(), [
-            'merek_kaos' => 'required|string|max:50',
-            'type_kaos' => 'required|in:panjang,pendek',
-            'warna_kaos' => 'required|string|max:30',
-            'size' => 'required|in:XS,S,M,L,XL,2XL,3XL,4XL,5XL',
-            'harga_jual' => 'required|numeric|min:0',
-            'harga_pokok' => 'required|numeric|min:0',
-            'deskripsi' => 'nullable|string',
-            'status' => 'sometimes|in:aktif,nonaktif',
-            'initial_stock' => 'sometimes|integer|min:0'
+public function store(Request $request)
+{
+    $validator = Validator::make($request->all(), [
+        'merek_kaos' => 'required|string|max:50',
+        'type_kaos' => 'required|in:panjang,pendek',
+        'warna_kaos' => 'required|string|max:30',
+        'size' => 'required|in:XS,S,M,L,XL,2XL,3XL,4XL,5XL',
+        'harga_jual' => 'required|numeric|min:0',
+        'harga_pokok' => 'required|numeric|min:0',
+        'deskripsi' => 'nullable|string',
+        'status' => 'sometimes|in:aktif,nonaktif',
+        'initial_stock' => 'sometimes|integer|min:0'
+    ]);
+
+    if ($validator->fails()) {
+        return response()->json([
+            'success' => false,
+            'message' => 'Validasi gagal',
+            'errors' => $validator->errors()
+        ], 422);
+    }
+
+    try {
+        DB::beginTransaction();
+
+        // 🔒 ambil ID terakhir dengan LOCK
+        $last = DB::table('kaos')
+            ->lockForUpdate()
+            ->orderByRaw("CAST(SUBSTRING(id_kaos, 3) AS UNSIGNED) DESC")
+            ->first();
+
+        $nextNumber = $last
+            ? ((int) substr($last->id_kaos, 2)) + 1
+            : 1;
+
+        $idKaos = 'KS' . str_pad($nextNumber, 3, '0', STR_PAD_LEFT);
+
+        // ✅ CREATE KAOS
+        $produk = Kaos::create([
+            'id_kaos' => $idKaos,
+            'merek_kaos' => $request->merek_kaos,
+            'type_kaos' => $request->type_kaos,
+            'warna_kaos' => $request->warna_kaos,
+            'size' => $request->size,
+            'harga_jual' => $request->harga_jual,
+            'harga_pokok' => $request->harga_pokok,
+            'deskripsi' => $request->deskripsi,
+            'status' => $request->status ?? 'aktif'
         ]);
-        
-        if ($validator->fails()) {
-            return response()->json([
-                'success' => false,
-                'message' => 'Validasi gagal',
-                'errors' => $validator->errors()
-            ], 422);
-        }
-        
-        try {
-            DB::beginTransaction();
-            
-            // ID akan auto generate dari trigger database
-            $produk = Kaos::create([
-                'merek_kaos' => $request->merek_kaos,
-                'type_kaos' => $request->type_kaos,
-                'warna_kaos' => $request->warna_kaos,
-                'size' => $request->size,
-                'harga_jual' => $request->harga_jual,
-                'harga_pokok' => $request->harga_pokok,
-                'deskripsi' => $request->deskripsi,
-                'status' => $request->status ?? 'aktif'
-            ]);
-            
-            // Buat stok awal
+
+        // ❗ JAGA-JAGA kalau stok sudah ada (double submit)
+        if (!Stok::where('id_kaos', $idKaos)->exists()) {
             Stok::create([
-                'id_kaos' => $produk->id_kaos,
+                'id_kaos' => $idKaos,
                 'qty_tersedia' => $request->initial_stock ?? 0,
                 'qty_hold' => 0,
                 'min_stok' => 5
             ]);
-            
-            DB::commit();
-            
-            return response()->json([
-                'success' => true,
-                'message' => 'Produk berhasil ditambahkan',
-                'data' => $produk->load('stok')
-            ], 201);
-            
-        } catch (\Exception $e) {
-            DB::rollBack();
-            return response()->json([
-                'success' => false,
-                'message' => 'Gagal menambahkan produk',
-                'error' => $e->getMessage()
-            ], 500);
         }
+
+        DB::commit();
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Produk berhasil ditambahkan',
+            'data' => $produk->load('stok')
+        ], 201);
+
+    } catch (\Exception $e) {
+        DB::rollBack();
+
+        return response()->json([
+            'success' => false,
+            'message' => 'Gagal menambahkan produk',
+            'error' => $e->getMessage()
+        ], 500);
     }
+}
     
     public function update(Request $request, $id)
     {
@@ -275,13 +284,7 @@ class ProdukController extends Controller
             ], 404);
         }
         
-        // Hanya admin yang bisa mengupdate produk
-        if (!$this->isAdmin($request)) {
-            return response()->json([
-                'success' => false,
-                'message' => 'Hanya admin yang dapat mengupdate produk.'
-            ], 403);
-        }
+        
         
         $validator = Validator::make($request->all(), [
             'merek_kaos' => 'sometimes|string|max:50',
@@ -336,13 +339,7 @@ class ProdukController extends Controller
             ], 404);
         }
         
-        // Hanya admin yang bisa menonaktifkan produk
-        if (!$this->isAdmin(request())) {
-            return response()->json([
-                'success' => false,
-                'message' => 'Hanya admin yang dapat menonaktifkan produk.'
-            ], 403);
-        }
+        
         
         try {
             // Soft delete (ubah status)
@@ -533,13 +530,7 @@ class ProdukController extends Controller
             ], 404);
         }
         
-        // Hanya admin yang bisa upload foto
-        if (!$this->isAdmin($request)) {
-            return response()->json([
-                'success' => false,
-                'message' => 'Hanya admin yang dapat mengupload foto produk.'
-            ], 403);
-        }
+        
         
         $validator = Validator::make($request->all(), [
             'foto' => 'required|image|mimes:jpeg,png,jpg,gif,webp|max:5120' // 5MB max
@@ -599,13 +590,7 @@ class ProdukController extends Controller
             ], 404);
         }
         
-        // Hanya admin yang bisa update harga
-        if (!$this->isAdmin($request)) {
-            return response()->json([
-                'success' => false,
-                'message' => 'Hanya admin yang dapat mengupdate harga produk.'
-            ], 403);
-        }
+        
         
         $validator = Validator::make($request->all(), [
             'harga_jual' => 'required|numeric|min:0',
@@ -667,13 +652,7 @@ class ProdukController extends Controller
             ], 404);
         }
         
-        // Hanya admin yang bisa update status
-        if (!$this->isAdmin($request)) {
-            return response()->json([
-                'success' => false,
-                'message' => 'Hanya admin yang dapat mengupdate status produk.'
-            ], 403);
-        }
+        
         
         $validator = Validator::make($request->all(), [
             'status' => 'required|in:aktif,nonaktif'
@@ -715,11 +694,7 @@ class ProdukController extends Controller
     /**
      * Check if current user is admin
      */
-    private function isAdmin(Request $request)
-    {
-        return $request->attributes->get('is_admin_user') || 
-               $request->attributes->get('is_admin_role');
-    }
+    
     
     // ==================== NEW METHODS FOR ADMIN REPORTS ====================
     
@@ -728,13 +703,7 @@ class ProdukController extends Controller
      */
     public function reportSummary(Request $request)
     {
-        // Hanya admin yang bisa akses report
-        if (!$this->isAdmin($request)) {
-            return response()->json([
-                'success' => false,
-                'message' => 'Hanya admin yang dapat mengakses laporan produk.'
-            ], 403);
-        }
+        
         
         // Total nilai inventory
         $inventoryValue = Kaos::where('status', 'aktif')
@@ -788,13 +757,7 @@ class ProdukController extends Controller
      */
     public function reportLowStock(Request $request)
     {
-        // Hanya admin yang bisa akses report
-        if (!$this->isAdmin($request)) {
-            return response()->json([
-                'success' => false,
-                'message' => 'Hanya admin yang dapat mengakses laporan stok rendah.'
-            ], 403);
-        }
+        
         
         $lowStockProducts = Kaos::where('status', 'aktif')
             ->join('stok', 'kaos.id_kaos', '=', 'stok.id_kaos')
@@ -814,18 +777,27 @@ class ProdukController extends Controller
         ]);
     }
     
+    private function generateIdKaos()
+{
+    $last = \App\Models\Kaos::orderByRaw("CAST(SUBSTRING(id_kaos, 3) AS UNSIGNED) DESC")
+        ->first();
+
+    $nextNumber = $last
+        ? ((int) substr($last->id_kaos, 2)) + 1
+        : 1;
+
+    return 'KS' . str_pad($nextNumber, 3, '0', STR_PAD_LEFT);
+}
+
+
+
+
     /**
      * GET /kaos/report/out-of-stock - Get out of stock products
      */
     public function reportOutOfStock(Request $request)
     {
-        // Hanya admin yang bisa akses report
-        if (!$this->isAdmin($request)) {
-            return response()->json([
-                'success' => false,
-                'message' => 'Hanya admin yang dapat mengakses laporan stok habis.'
-            ], 403);
-        }
+        
         
         $outOfStockProducts = Kaos::where('status', 'aktif')
             ->join('stok', 'kaos.id_kaos', '=', 'stok.id_kaos')
@@ -849,13 +821,7 @@ class ProdukController extends Controller
      */
     public function export(Request $request)
     {
-        // Hanya admin yang bisa export
-        if (!$this->isAdmin($request)) {
-            return response()->json([
-                'success' => false,
-                'message' => 'Hanya admin yang dapat mengekspor data produk.'
-            ], 403);
-        }
+        
         
         $products = Kaos::with('stok')->get();
         
@@ -897,13 +863,7 @@ class ProdukController extends Controller
      */
     public function dailyStats(Request $request)
     {
-        // Hanya admin yang bisa akses stats
-        if (!$this->isAdmin($request)) {
-            return response()->json([
-                'success' => false,
-                'message' => 'Hanya admin yang dapat mengakses statistik harian.'
-            ], 403);
-        }
+        
         
         $date = $request->get('date', date('Y-m-d'));
         

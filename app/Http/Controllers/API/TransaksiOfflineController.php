@@ -320,7 +320,7 @@ class TransaksiOfflineController extends Controller
     return response()->json([
         'success' => true,
         'struk_text' => $strukText,
-        'struk_html' => view('struk.transaksi', compact('transaksi'))->render(),
+        //'struk_html' => view('struk.transaksi', compact('transaksi'))->render(),
         'data' => $transaksi,
         'printer_ready' => true,
         'chars_per_line' => 40
@@ -344,6 +344,42 @@ class TransaksiOfflineController extends Controller
         ]
     ]);
 }
+
+public function struk($kode)
+{
+    $trx = \App\Models\PenjualanOffline::with('detail')
+        ->where('kode_transaksi', $kode)
+        ->first();
+
+    if (!$trx) {
+        return response()->json([
+            'success' => false,
+            'message' => 'Transaksi tidak ditemukan'
+        ], 404);
+    }
+
+    return response()->json([
+        'success' => true,
+        'data' => [
+            'kode_transaksi' => $trx->kode_transaksi,
+            'tanggal' => $trx->created_at,
+            'kasir' => $trx->id_karyawan,
+            'metode_pembayaran' => $trx->metode_pembayaran,
+            'total' => $trx->total,
+            'detail' => $trx->detail->map(function ($d) {
+                return [
+                    'id_kaos' => $d->id_kaos,
+                    'nama_kaos' => $d->nama_kaos ?? null,
+                    'qty' => $d->qty,
+                    'harga' => $d->harga,
+                    'subtotal' => $d->subtotal
+                ];
+            })
+        ]
+    ]);
+}
+
+
 
 // Tambahkan method cancel/refund
 public function cancel($id)

@@ -11,8 +11,10 @@ class PesananOnline extends Model
 
     protected $table = 'pesanan_online';
     protected $primaryKey = 'id_pesanan';
-    public $incrementing = false;
+
+    public $incrementing = false;     // PK string
     protected $keyType = 'string';
+    public $timestamps = false;       // 🔥 WAJIB
 
     protected $fillable = [
         'id_pesanan',
@@ -38,6 +40,8 @@ class PesananOnline extends Model
         'tgl_pesanan' => 'datetime',
         'verified_at' => 'datetime'
     ];
+
+    /* ================= RELATIONS ================= */
 
     public function customer()
     {
@@ -68,16 +72,19 @@ class PesananOnline extends Model
     {
         return $this->hasMany(Notifikasi::class, 'id_pesanan', 'id_pesanan');
     }
-    // Di PesananOnline.php
-public function scopePendingVerification($query)
-{
-    return $query->where('status', 'waiting_verification');
+
+    /* ================= SCOPES ================= */
+
+    public function scopePendingVerification($query)
+    {
+        return $query->where('status', 'waiting_verification');
+    }
+
+    public function scopeByCustomer($query, $customerId)
+    {
+        return $query->where('id_customer', $customerId);
+    }
 }
 
-public function scopeByCustomer($query, $customerId)
-{
-    return $query->where('id_customer', $customerId);
-}
 
 
-}

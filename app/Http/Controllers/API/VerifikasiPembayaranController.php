@@ -133,15 +133,19 @@ class VerifikasiPembayaranController extends Controller
         }
         
         // Cek jika pesanan sudah expired (lebih dari 24 jam)
-        if ($verifikasi->pesanan && $verifikasi->pesanan->created_at->diffInHours(now()) > 24) {
-            // Auto cancel
-            $this->autoExpirePesanan($verifikasi->pesanan);
-            
-            return response()->json([
-                'success' => false,
-                'message' => 'Pesanan sudah expired (lebih dari 24 jam)'
-            ], 400);
-        }
+        if (
+    $verifikasi->pesanan &&
+    $verifikasi->pesanan->tgl_pesanan &&
+    $verifikasi->pesanan->tgl_pesanan->diffInHours(now()) > 24
+) {
+    $this->autoExpirePesanan($verifikasi->pesanan);
+
+    return response()->json([
+        'success' => false,
+        'message' => 'Pesanan sudah expired (lebih dari 24 jam)'
+    ], 400);
+}
+
         
         DB::beginTransaction();
         try {
@@ -161,16 +165,24 @@ class VerifikasiPembayaranController extends Controller
             ]);
             
             // PERBAIKAN: Cukup kurangi qty_tersedia saja, karena qty_hold sudah dikurangi saat pembuatan pesanan
-            foreach ($verifikasi->pesanan->detail as $detail) {
-                $stok = Stok::where('id_kaos', $detail->id_kaos)->first();
-                if ($stok) {
-                    // Hanya kurangi qty_tersedia, karena qty_hold sudah dikurangi saat pembuatan pesanan
-                    $stok->decrement('qty_tersedia', $detail->qty);
-                    
-                    // Jangan decrement qty_hold lagi karena sudah dikurangi saat pembuatan pesanan
-                    // $stok->decrement('qty_hold', $detail->qty); // HAPUS BARIS INI
-                }
-            }
+            // ====== FINAL FIX: SAAT VERIFIKASI ======
+foreach ($verifikasi->pesanan->detail as $detail) {
+    $stok = Stok::where('id_kaos', $detail->id_kaos)
+        ->lockForUpdate()
+        ->first();
+
+    if (!$stok) {
+        throw new \Exception("Stok tidak ditemukan untuk {$detail->id_kaos}");
+    }
+
+    if ($stok->qty_hold < $detail->qty) {
+        throw new \Exception("Stok hold tidak valid untuk {$detail->id_kaos}");
+    }
+
+    // 🔥 RESMI TERJUAL → LEPAS HOLD
+    $stok->decrement('qty_hold', $detail->qty);
+}
+
             
             // Buat notifikasi untuk customer
             Notifikasi::create([
@@ -245,7 +257,10 @@ class VerifikasiPembayaranController extends Controller
             
             // Release stok hold dan kembalikan ke qty_tersedia
             foreach ($verifikasi->pesanan->detail as $detail) {
-                $stok = Stok::where('id_kaos', $detail->id_kaos)->first();
+                
+                $stok = Stok::where('id_kaos', $detail->id_kaos)
+    ->lockForUpdate()
+    ->first();
                 if ($stok) {
                     // Kurangi qty_hold dan tambah kembali ke qty_tersedia
                     $stok->decrement('qty_hold', $detail->qty);
@@ -287,7 +302,10 @@ class VerifikasiPembayaranController extends Controller
         try {
             // Release stok hold dan kembalikan ke qty_tersedia
             foreach ($pesanan->detail as $detail) {
-                $stok = Stok::where('id_kaos', $detail->id_kaos)->first();
+                $stok = Stok::where('id_kaos', $detail->id_kaos)
+    ->lockForUpdate()
+    ->first();
+
                 if ($stok) {
                     $stok->decrement('qty_hold', $detail->qty);
                     $stok->increment('qty_tersedia', $detail->qty); // Kembalikan stok

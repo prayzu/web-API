@@ -86,36 +86,49 @@ class PesananOnlineController extends Controller
             $ongkir = $ongkirWilayah->tarif_per_kg * $beratKg;
             $totalBayar = $subtotalProduk + $ongkir;
             
+$idPesanan = $this->generateIdPesanan();
+
+
             // Buat pesanan (ID auto-generate dari trigger)
             $pesanan = PesananOnline::create([
-                'id_customer' => $customer->id_customer,
-                'subtotal_produk' => $subtotalProduk,
-                'wilayah_pengiriman' => $request->wilayah_pengiriman,
-                'ongkir' => $ongkir,
-                'total_bayar' => $totalBayar,
-                'alamat_pengiriman' => $request->alamat_pengiriman,
-                'nama_penerima' => $request->nama_penerima,
-                'no_telepon_penerima' => $request->no_telepon_penerima,
-                'catatan_customer' => $request->catatan_customer,
-                'status' => 'pending_payment'
-            ]);
+    'id_pesanan' => $idPesanan, // 🔥 INI YANG KURANG
+    'id_customer' => $customer->id_customer,
+    'subtotal_produk' => $subtotalProduk,
+    'wilayah_pengiriman' => $request->wilayah_pengiriman,
+    'ongkir' => $ongkir,
+    'total_bayar' => $totalBayar,
+    'alamat_pengiriman' => $request->alamat_pengiriman,
+    'nama_penerima' => $request->nama_penerima,
+    'no_telepon_penerima' => $request->no_telepon_penerima,
+    'catatan_customer' => $request->catatan_customer,
+    'status' => 'pending_payment'
+]);
+
             
             // Simpan detail pesanan dan HOLD stok
             foreach ($itemsData as $item) {
-                // Hold stok
-                $stok = Stok::where('id_kaos', $item['kaos']->id_kaos)->first();
-                $stok->increment('qty_hold', $item['qty']);
-                
-                // Simpan detail
-                DetailPesananOnline::create([
-                    'id_pesanan' => $pesanan->id_pesanan,
-                    'id_kaos' => $item['kaos']->id_kaos,
-                    'qty' => $item['qty'],
-                    'harga_satuan' => $item['kaos']->harga_jual,
-                    'subtotal' => $item['subtotal'],
-                    'laba' => $item['laba']
-                ]);
-            }
+    $stok = Stok::where('id_kaos', $item['kaos']->id_kaos)
+        ->lockForUpdate()
+        ->first();
+
+    if ($stok->qty_tersedia < $item['qty']) {
+        throw new \Exception("Stok tidak mencukupi untuk {$item['kaos']->merek_kaos}");
+    }
+
+    // 🔥 PINDAHKAN STOK KE HOLD
+    $stok->decrement('qty_tersedia', $item['qty']);
+    $stok->increment('qty_hold', $item['qty']);
+
+    DetailPesananOnline::create([
+        'id_pesanan' => $pesanan->id_pesanan,
+        'id_kaos' => $item['kaos']->id_kaos,
+        'qty' => $item['qty'],
+        'harga_satuan' => $item['kaos']->harga_jual,
+        'subtotal' => $item['subtotal'],
+        'laba' => $item['laba']
+    ]);
+}
+
             
             DB::commit();
             
@@ -139,6 +152,20 @@ class PesananOnlineController extends Controller
         }
     }
     
+    private function generateIdPesanan()
+{
+    $last = PesananOnline::orderBy('id_pesanan', 'desc')->lockForUpdate()->first();
+
+    $number = 1;
+    if ($last) {
+        $number = intval(substr($last->id_pesanan, -3)) + 1;
+    }
+
+    return 'PO' . date('Ymd') . str_pad($number, 3, '0', STR_PAD_LEFT);
+}
+
+
+
     // Customer: List pesanan saya
     public function customerIndex(Request $request)
     {
