@@ -9,7 +9,11 @@ use App\Models\PesananOnline;
 use App\Models\DetailPenjualanOffline;
 use App\Models\DetailPesananOnline;
 use Illuminate\Support\Facades\DB;
+use Barryvdh\DomPDF\Facade\Pdf;
 use Carbon\Carbon;
+use Maatwebsite\Excel\Facades\Excel;
+
+
 
 class LaporanController extends Controller
 {
@@ -401,25 +405,164 @@ public function byKasir(Request $request, $id_karyawan)
     
     // Export PDF (placeholder)
     public function exportPdf(Request $request)
-    {
-        // Implementasi menggunakan DomPDF atau similar
-        return response()->json([
-            'success' => true,
-            'message' => 'Fitur export PDF akan segera tersedia',
-            'url' => '#'
-        ]);
+{
+    $request->validate([
+        'start_date' => 'required|date',
+        'end_date' => 'required|date|after_or_equal:start_date',
+        'tipe' => 'nullable|in:offline,online,all'
+    ]);
+
+    $startDate = $request->start_date;
+    $endDate   = $request->end_date;
+    $tipe      = $request->get('tipe', 'all');
+
+    $data = [];
+    $summary = [
+        'total_penjualan' => 0,
+        'total_laba' => 0,
+        'total_transaksi' => 0
+    ];
+
+    // ================= OFFLINE =================
+    if ($tipe === 'offline' || $tipe === 'all') {
+        $offline = PenjualanOffline::with('karyawan')
+            ->whereBetween('tgl_transaksi', [$startDate, $endDate])
+            ->get();
+
+        $labaOffline = DetailPenjualanOffline::whereIn(
+            'id_transaksi',
+            $offline->pluck('id_transaksi')
+        )->sum('laba');
+
+        $data['offline'] = [
+            'transaksi' => $offline,
+            'total_penjualan' => $offline->sum('total_harga'),
+            'total_laba' => $labaOffline
+        ];
+
+        $summary['total_penjualan'] += $offline->sum('total_harga');
+        $summary['total_laba'] += $labaOffline;
+        $summary['total_transaksi'] += $offline->count();
     }
+
+    // ================= ONLINE =================
+    if ($tipe === 'online' || $tipe === 'all') {
+        $online = PesananOnline::with('customer')
+            ->where('status', 'completed')
+            ->whereBetween('tgl_pesanan', [$startDate, $endDate])
+            ->get();
+
+        $labaOnline = DetailPesananOnline::whereIn(
+            'id_pesanan',
+            $online->pluck('id_pesanan')
+        )->sum('laba');
+
+        $data['online'] = [
+            'transaksi' => $online,
+            'total_penjualan' => $online->sum('total_bayar'),
+            'total_laba' => $labaOnline
+        ];
+
+        $summary['total_penjualan'] += $online->sum('total_bayar');
+        $summary['total_laba'] += $labaOnline;
+        $summary['total_transaksi'] += $online->count();
+    }
+
+    // ================= GENERATE PDF =================
+    $pdf = Pdf::loadView('pdf.laporan-penjualan', [
+        'data' => $data,
+        'summary' => $summary,
+        'start' => $startDate,
+        'end' => $endDate,
+        'tipe' => strtoupper($tipe)
+    ])->setPaper('A4', 'portrait');
+
+    return $pdf->download(
+        "laporan_penjualan_{$tipe}_{$startDate}_{$endDate}.pdf"
+    );
+}
+
     
     // Export Excel (placeholder)
     public function exportExcel(Request $request)
-    {
-        // Implementasi menggunakan Maatwebsite/Excel atau similar
-        return response()->json([
-            'success' => true,
-            'message' => 'Fitur export Excel akan segera tersedia',
-            'url' => '#'
+{
+    $request->validate([
+        'start_date' => 'required|date',
+        'end_date' => 'required|date|after_or_equal:start_date',
+        'tipe' => 'nullable|in:offline,online,all'
+    ]);
+
+    $filename = "laporan_penjualan_{$request->start_date}_{$request->end_date}.csv";
+
+    $headers = [
+        "Content-Type" => "text/csv; charset=UTF-8",
+        "Content-Disposition" => "attachment; filename=\"$filename\"",
+    ];
+
+    $callback = function () use ($request) {
+        // UTF-8 BOM biar Excel Windows aman
+        echo "\xEF\xBB\xBF";
+
+        $file = fopen('php://output', 'w');
+
+        // HEADER KOLOM
+        fputcsv($file, [
+            'Tipe',
+            'ID Transaksi',
+            'Tanggal',
+            'Nama',
+            'Metode Bayar',
+            'Total',
+            'Laba'
         ]);
-    }
+
+        // ================= OFFLINE =================
+        if ($request->tipe === 'offline' || $request->tipe === 'all' || !$request->tipe) {
+            $offline = PenjualanOffline::with('karyawan')
+                ->whereBetween('tgl_transaksi', [$request->start_date, $request->end_date])
+                ->get();
+
+            foreach ($offline as $trx) {
+                fputcsv($file, [
+                    'Offline',
+                    $trx->id_transaksi,
+                    $trx->tgl_transaksi,
+                    $trx->karyawan->nama ?? '-',
+                    $trx->metode_bayar,
+                    $trx->total_harga,
+                    DetailPenjualanOffline::where('id_transaksi', $trx->id_transaksi)->sum('laba')
+                ]);
+            }
+        }
+
+        // ================= ONLINE =================
+        if ($request->tipe === 'online' || $request->tipe === 'all' || !$request->tipe) {
+            $online = PesananOnline::with('customer')
+                ->where('status', 'completed')
+                ->whereBetween('tgl_pesanan', [$request->start_date, $request->end_date])
+                ->get();
+
+            foreach ($online as $trx) {
+                fputcsv($file, [
+                    'Online',
+                    $trx->id_pesanan,
+                    $trx->tgl_pesanan,
+                    $trx->customer->nama ?? '-',
+                    'TRANSFER',
+                    $trx->total_bayar,
+                    DetailPesananOnline::where('id_pesanan', $trx->id_pesanan)->sum('laba')
+                ]);
+            }
+        }
+
+        fclose($file);
+    };
+
+    return response()->stream($callback, 200, $headers);
+}
+
+
+
 
     public function chartData(Request $request)
 {

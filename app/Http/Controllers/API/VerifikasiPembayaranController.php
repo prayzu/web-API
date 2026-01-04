@@ -259,8 +259,8 @@ foreach ($verifikasi->pesanan->detail as $detail) {
             foreach ($verifikasi->pesanan->detail as $detail) {
                 
                 $stok = Stok::where('id_kaos', $detail->id_kaos)
-    ->lockForUpdate()
-    ->first();
+                    ->lockForUpdate()
+                    ->first();
                 if ($stok) {
                     // Kurangi qty_hold dan tambah kembali ke qty_tersedia
                     $stok->decrement('qty_hold', $detail->qty);
